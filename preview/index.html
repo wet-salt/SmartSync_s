@@ -1,0 +1,737 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SmartSync UI Preview</title>
+  <style>
+    :root {
+      --bg: #ebf5ff;
+      --navy: #1a4f8b;
+      --blue: #3eb5d8;
+      --blue-dark: #2a9ab8;
+      --red: #b01c1c;
+      --route: #ffc000;
+      --border: #c9e4f5;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: #172033;
+      font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", Arial, sans-serif;
+      color: #111;
+      overflow: hidden;
+    }
+
+    #scaleWrap {
+      width: 1280px;
+      height: 800px;
+      transform-origin: center center;
+    }
+
+    .screen {
+      width: 1280px;
+      height: 800px;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      user-select: none;
+      overflow: hidden;
+    }
+
+    .header {
+      height: 60px;
+      padding: 0 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: var(--navy);
+      font-size: 32px;
+      font-weight: 700;
+    }
+
+    .main {
+      flex: 1;
+      display: flex;
+      gap: 20px;
+      padding: 20px;
+      min-height: 0;
+    }
+
+    .map {
+      flex: 1;
+      position: relative;
+    }
+
+    .room {
+      position: absolute;
+      border-radius: 20px;
+      box-shadow: 0 5px 20px rgba(0, 0, 0, 0.1);
+      padding: 15px;
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--navy);
+    }
+
+    .room .name {
+      position: absolute;
+      right: 15px;
+      bottom: 15px;
+      text-align: right;
+      white-space: pre-line;
+    }
+
+    .room.dark {
+      color: #fff;
+    }
+
+    .washroom { left: 0; top: 0; width: 260px; height: 200px; background: #d9f1ff; }
+    .registration { left: 440px; top: 0; width: 160px; height: 200px; background: #5b9bd5; }
+    .exam { left: 0; top: 380px; width: 260px; height: 220px; background: #a9d1f7; }
+    .waiting { left: 260px; top: 380px; width: 180px; height: 220px; background: #fff; border: 2px solid #5b9bd5; }
+    .dept1 { left: 440px; top: 380px; width: 160px; height: 105px; background: #3d85c6; }
+    .dept2 { left: 440px; top: 495px; width: 160px; height: 105px; background: #3d85c6; }
+
+    .location {
+      position: absolute;
+      left: 265px;
+      top: 385px;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: #cc0000;
+      border: 3px solid #fff;
+      box-shadow: 0 0 12px rgba(204, 0, 0, 0.5);
+      z-index: 4;
+    }
+
+    .route {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 620px;
+      height: 620px;
+      pointer-events: none;
+      display: none;
+      z-index: 3;
+    }
+
+    .state-nav .route,
+    .state-voice .route {
+      display: block;
+    }
+
+    .right {
+      flex: 1;
+      border: 3px solid var(--border);
+      border-radius: 25px;
+      background: #fff;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .panel {
+      width: 100%;
+      height: 100%;
+      display: none;
+    }
+
+    .state-idle .panel-idle,
+    .state-nav .panel-nav,
+    .state-voice .panel-voice,
+    .state-sos .panel-sos {
+      display: flex;
+    }
+
+    .panel-idle {
+      background: #fff;
+    }
+
+    .panel-nav {
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 24px;
+    }
+
+    .arrow {
+      width: 360px;
+      height: 180px;
+      position: relative;
+    }
+
+    .arrow::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 60px;
+      width: 260px;
+      height: 60px;
+      background: var(--route);
+    }
+
+    .arrow::after {
+      content: "";
+      position: absolute;
+      left: 260px;
+      top: 0;
+      border-top: 90px solid transparent;
+      border-bottom: 90px solid transparent;
+      border-left: 100px solid var(--route);
+    }
+
+    .nav-dir {
+      font-size: 40px;
+      font-weight: 800;
+    }
+
+    .nav-dest {
+      font-size: 20px;
+      font-weight: 700;
+    }
+
+    .panel-voice {
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+      padding: 20px;
+    }
+
+    .voice-title {
+      color: var(--navy);
+      font-size: 32px;
+      font-weight: 800;
+    }
+
+    .voice-hint {
+      color: #808080;
+      font-size: 20px;
+      font-weight: 700;
+    }
+
+    .mic {
+      width: 112px;
+      height: 132px;
+      position: relative;
+      margin-top: -2px;
+    }
+
+    .mic::before {
+      content: "";
+      position: absolute;
+      left: 31px;
+      top: 0;
+      width: 50px;
+      height: 76px;
+      border-radius: 25px;
+      background: linear-gradient(180deg, #4f86d8 0%, #2d64a8 100%);
+      box-shadow: inset 0 10px 16px rgba(255, 255, 255, 0.18), 0 8px 18px rgba(45, 100, 168, 0.22);
+    }
+
+    .mic::after {
+      content: "";
+      position: absolute;
+      left: 52px;
+      top: 84px;
+      width: 8px;
+      height: 27px;
+      background: var(--navy);
+      border-radius: 4px;
+    }
+
+    .mic-grille {
+      position: absolute;
+      left: 43px;
+      top: 16px;
+      width: 26px;
+      height: 42px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      pointer-events: none;
+    }
+
+    .mic-grille span {
+      height: 3px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.58);
+    }
+
+    .mic-arc {
+      position: absolute;
+      left: 19px;
+      top: 42px;
+      width: 74px;
+      height: 58px;
+      border: 8px solid var(--navy);
+      border-top: 0;
+      border-radius: 0 0 42px 42px;
+    }
+
+    .mic-base {
+      position: absolute;
+      left: 32px;
+      bottom: 0;
+      width: 48px;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--navy);
+    }
+
+    .wave {
+      width: 220px;
+      height: 56px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      margin-top: -8px;
+    }
+
+    .wave span {
+      width: 9px;
+      height: 16px;
+      border-radius: 999px;
+      background: linear-gradient(180deg, #5cc8e4, #2d64a8);
+      opacity: 0.35;
+      transform: scaleY(0.45);
+    }
+
+    .is-recording .wave span {
+      opacity: 1;
+      animation: wavePulse 0.78s ease-in-out infinite;
+    }
+
+    .is-recording .wave span:nth-child(2) { animation-delay: 0.08s; }
+    .is-recording .wave span:nth-child(3) { animation-delay: 0.16s; }
+    .is-recording .wave span:nth-child(4) { animation-delay: 0.24s; }
+    .is-recording .wave span:nth-child(5) { animation-delay: 0.32s; }
+    .is-recording .wave span:nth-child(6) { animation-delay: 0.40s; }
+    .is-recording .wave span:nth-child(7) { animation-delay: 0.48s; }
+    .is-recording .wave span:nth-child(8) { animation-delay: 0.56s; }
+    .is-recording .wave span:nth-child(9) { animation-delay: 0.64s; }
+
+    @keyframes wavePulse {
+      0%, 100% {
+        height: 16px;
+        transform: scaleY(0.45);
+      }
+      50% {
+        height: 52px;
+        transform: scaleY(1);
+      }
+    }
+
+    .voice-toggle {
+      width: 85%;
+      height: 56px;
+      border: 0;
+      border-radius: 28px;
+      background: #2d64a8;
+      color: #fff;
+      font: inherit;
+      font-size: 20px;
+      font-weight: 800;
+      cursor: pointer;
+      box-shadow: 0 8px 16px rgba(45, 100, 168, 0.3);
+    }
+
+    .dialog {
+      width: 95%;
+      min-height: 100px;
+      border: 2px solid var(--border);
+      border-radius: 16px;
+      background: #f0f4ff;
+      padding: 14px;
+      color: var(--navy);
+      font-size: 20px;
+      font-weight: 700;
+      line-height: 1.5;
+    }
+
+    .panel-sos {
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+      padding: 34px;
+      text-align: center;
+      background:
+        radial-gradient(circle at 50% 24%, rgba(255, 255, 255, 0.96) 0 18%, rgba(255, 245, 245, 0.92) 44%, rgba(255, 230, 230, 0.96) 100%);
+      color: #8a1414;
+    }
+
+    .sos-icon {
+      width: 132px;
+      height: 132px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      background: #b01c1c;
+      color: #fff;
+      font-size: 76px;
+      font-weight: 900;
+      box-shadow: 0 0 0 14px rgba(176, 28, 28, 0.12), 0 14px 30px rgba(176, 28, 28, 0.28);
+      animation: sosPulse 1s ease-in-out infinite;
+    }
+
+    .sos-title {
+      font-size: 44px;
+      font-weight: 900;
+      color: #b01c1c;
+    }
+
+    .sos-subtitle {
+      max-width: 580px;
+      font-size: 26px;
+      font-weight: 800;
+      line-height: 1.45;
+      color: #1a4f8b;
+    }
+
+    .sos-card {
+      width: 78%;
+      border: 2px solid rgba(176, 28, 28, 0.25);
+      border-radius: 20px;
+      padding: 20px 24px;
+      background: rgba(255, 255, 255, 0.78);
+      font-size: 22px;
+      font-weight: 800;
+      line-height: 1.75;
+      color: #8a1414;
+    }
+
+    @keyframes sosPulse {
+      0%, 100% {
+        transform: scale(1);
+        box-shadow: 0 0 0 12px rgba(176, 28, 28, 0.12), 0 14px 30px rgba(176, 28, 28, 0.28);
+      }
+      50% {
+        transform: scale(1.05);
+        box-shadow: 0 0 0 24px rgba(176, 28, 28, 0.05), 0 18px 38px rgba(176, 28, 28, 0.34);
+      }
+    }
+
+    .footer {
+      height: 100px;
+      padding: 0 32px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 260px 260px 260px;
+      column-gap: 28px;
+      align-items: center;
+      background: var(--bg);
+    }
+
+    .status {
+      grid-column: 1;
+      justify-self: start;
+    }
+
+    .status {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      color: var(--navy);
+      font-size: 20px;
+      font-weight: 700;
+    }
+
+    .status-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #cc0000;
+    }
+
+    .btn {
+      width: 260px;
+      height: 72px;
+      border: 0;
+      border-radius: 36px;
+      font: inherit;
+      font-size: 32px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .btn-reset {
+      grid-column: 2;
+      justify-self: center;
+      background: #fff;
+      color: var(--navy);
+      border: 2px solid #c0c0c0;
+    }
+
+    .btn-voice {
+      grid-column: 3;
+      justify-self: center;
+      background: var(--blue);
+      color: #fff;
+      display: none;
+    }
+
+    .btn-voice:disabled {
+      cursor: default;
+      opacity: 0.82;
+      filter: saturate(0.75);
+    }
+
+    .btn-voice.placeholder {
+      visibility: hidden;
+      display: block;
+      pointer-events: none;
+    }
+
+    .btn-sos {
+      grid-column: 4;
+      justify-self: end;
+      background: var(--red);
+      color: #fff;
+    }
+
+    .btn:active,
+    .voice-toggle:active {
+      transform: translateY(1px);
+      filter: brightness(0.92);
+    }
+
+    .state-nav .btn-voice,
+    .state-voice .btn-voice,
+    .state-sos .btn-voice {
+      display: block;
+    }
+
+    .hint {
+      position: fixed;
+      right: 16px;
+      bottom: 12px;
+      color: rgba(255, 255, 255, 0.7);
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <div id="scaleWrap">
+    <main id="screen" class="screen state-idle" aria-label="SmartSync preview">
+      <header class="header">
+        <div id="beijingTime">--年--月--日 --:--</div>
+        <div>子站 no.12</div>
+      </header>
+
+      <section class="main" data-fallback>
+        <div class="map" data-fallback>
+          <div class="room washroom"><div class="name">洗手间</div></div>
+          <div class="room registration dark"><div class="name">登记|报告<br>收费|打印</div></div>
+          <div class="room exam"><div class="name">总检室</div></div>
+          <div class="room waiting"><div class="name">候诊区</div></div>
+          <div class="room dept1 dark"><div class="name">B2口腔</div></div>
+          <div class="room dept2 dark"><div class="name">B5B超</div></div>
+          <svg class="route" viewBox="0 0 620 620" aria-hidden="true">
+            <polyline points="275,395 275,240 560,240" fill="none" stroke="#ffc000" stroke-width="12" stroke-linecap="round" stroke-dasharray="20 10"/>
+            <polyline points="530,210 570,240 530,270" fill="none" stroke="#ffc000" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <div class="location"></div>
+        </div>
+
+        <aside class="right" data-fallback>
+          <div class="panel panel-idle" data-fallback></div>
+          <div class="panel panel-nav">
+            <div class="arrow"></div>
+            <div class="nav-dir">请向右走</div>
+            <div class="nav-dest">目的地：心电图室</div>
+          </div>
+          <div class="panel panel-voice">
+            <div class="voice-title">AI 语音咨询</div>
+            <div id="voiceHint" class="voice-hint">点击下方按钮开始</div>
+            <div class="mic" aria-hidden="true">
+              <div class="mic-grille"><span></span><span></span><span></span><span></span></div>
+              <div class="mic-arc"></div>
+              <div class="mic-base"></div>
+            </div>
+            <div id="voiceWave" class="wave" aria-hidden="true">
+              <span></span><span></span><span></span><span></span><span></span>
+              <span></span><span></span><span></span><span></span>
+            </div>
+            <button id="voiceToggle" class="voice-toggle" type="button">停止识别</button>
+            <div id="asrResult" class="dialog">识别结果将显示在这里……</div>
+          </div>
+          <div class="panel panel-sos">
+            <div class="sos-icon">!</div>
+            <div class="sos-title">紧急求助已发起</div>
+            <div class="sos-subtitle">请保持在当前位置，工作人员正在赶来。</div>
+            <div class="sos-card">
+              已通知护士站与导诊台<br>
+              当前位置：子站 no.12 附近
+            </div>
+          </div>
+        </aside>
+      </section>
+
+      <footer class="footer">
+        <div class="status">
+          <div class="status-row"><span class="dot"></span><span>您所在位置</span></div>
+          <div class="status-row"><span class="dot"></span><span id="statusText">待机中……</span></div>
+        </div>
+        <button id="resetBtn" class="btn btn-reset" type="button">‹ 复位</button>
+        <button id="voiceBtn" class="btn btn-voice" type="button">语音咨询</button>
+        <button id="sosBtn" class="btn btn-sos" type="button">紧急求助</button>
+      </footer>
+    </main>
+  </div>
+  <div class="hint">空白区域点击 = 模拟 NFC；复位 = 回主页</div>
+
+  <script>
+    const screen = document.getElementById("screen");
+    const statusText = document.getElementById("statusText");
+    const voiceHint = document.getElementById("voiceHint");
+    const asrResult = document.getElementById("asrResult");
+    const voiceToggle = document.getElementById("voiceToggle");
+    const beijingTime = document.getElementById("beijingTime");
+
+    let state = "idle";
+    let recording = false;
+
+    function setState(next) {
+      state = next;
+      screen.classList.remove("state-idle", "state-nav", "state-voice", "state-sos");
+      screen.classList.add(`state-${next}`);
+
+      if (next === "idle") {
+        recording = false;
+        screen.classList.remove("is-recording");
+        document.getElementById("voiceBtn").classList.add("placeholder");
+        document.getElementById("voiceBtn").disabled = false;
+        document.getElementById("voiceBtn").textContent = "语音咨询";
+        statusText.textContent = "待机中……";
+        voiceHint.textContent = "点击下方按钮开始";
+        voiceToggle.textContent = "停止识别";
+        asrResult.textContent = "识别结果将显示在这里……";
+      } else if (next === "nav") {
+        recording = false;
+        screen.classList.remove("is-recording");
+        document.getElementById("voiceBtn").classList.remove("placeholder");
+        document.getElementById("voiceBtn").disabled = false;
+        document.getElementById("voiceBtn").textContent = "语音咨询";
+        statusText.textContent = "已识别用户：张**";
+      } else if (next === "voice") {
+        recording = true;
+        screen.classList.add("is-recording");
+        document.getElementById("voiceBtn").classList.remove("placeholder");
+        document.getElementById("voiceBtn").disabled = false;
+        document.getElementById("voiceBtn").textContent = "停止识别";
+        statusText.textContent = "已识别用户：张**";
+        voiceHint.textContent = "录音中……";
+        voiceToggle.textContent = "停止识别";
+        asrResult.textContent = "正在聆听，请说话……";
+      } else if (next === "sos") {
+        recording = false;
+        screen.classList.remove("is-recording");
+        document.getElementById("voiceBtn").classList.remove("placeholder");
+        document.getElementById("voiceBtn").disabled = false;
+        document.getElementById("voiceBtn").textContent = "语音咨询";
+        statusText.textContent = "紧急求助中";
+      }
+    }
+
+    function fallbackNavigate(event) {
+      const isButton = event.target.closest("button");
+      if (isButton) return;
+      if (state === "idle") setState("nav");
+    }
+
+    document.querySelectorAll("[data-fallback]").forEach(el => {
+      el.addEventListener("click", fallbackNavigate);
+    });
+
+    document.getElementById("resetBtn").addEventListener("click", event => {
+      event.stopPropagation();
+      setState("idle");
+    });
+
+    document.getElementById("voiceBtn").addEventListener("click", event => {
+      event.stopPropagation();
+      if (state === "nav") {
+        setState("voice");
+      } else if (state === "voice") {
+        toggleVoice();
+      }
+    });
+
+    voiceToggle.addEventListener("click", event => {
+      event.stopPropagation();
+      toggleVoice();
+    });
+
+    document.getElementById("sosBtn").addEventListener("click", event => {
+      event.stopPropagation();
+      setState("sos");
+    });
+
+    function toggleVoice() {
+      if (state !== "voice") return;
+      if (recording) {
+        recording = false;
+        screen.classList.remove("is-recording");
+        voiceHint.textContent = "识别中……";
+        voiceToggle.textContent = "重新录音";
+        document.getElementById("voiceBtn").textContent = "正在识别";
+        document.getElementById("voiceBtn").disabled = true;
+        asrResult.textContent = "正在识别，请稍候……";
+        window.setTimeout(() => {
+          if (state === "voice" && !recording) {
+            voiceHint.textContent = "识别完成";
+            document.getElementById("voiceBtn").textContent = "重新录音";
+            document.getElementById("voiceBtn").disabled = false;
+            asrResult.textContent = "示例结果：请向右走，目的地心电图室。";
+          }
+        }, 700);
+      } else {
+        recording = true;
+        screen.classList.add("is-recording");
+        voiceHint.textContent = "录音中……";
+        voiceToggle.textContent = "停止识别";
+        document.getElementById("voiceBtn").textContent = "停止识别";
+        document.getElementById("voiceBtn").disabled = false;
+        asrResult.textContent = "正在聆听，请说话……";
+      }
+    }
+
+    function fit() {
+      const scale = Math.min(window.innerWidth / 1280, window.innerHeight / 800);
+      document.getElementById("scaleWrap").style.transform = `scale(${scale})`;
+    }
+
+    function updateBeijingTime() {
+      const parts = new Intl.DateTimeFormat("zh-CN", {
+        timeZone: "Asia/Shanghai",
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false
+      }).formatToParts(new Date());
+      const value = Object.fromEntries(parts.map(part => [part.type, part.value]));
+      beijingTime.textContent = `${value.year}年${value.month}月${value.day}日 ${value.hour}:${value.minute}`;
+    }
+
+    window.addEventListener("resize", fit);
+    fit();
+    updateBeijingTime();
+    window.setInterval(updateBeijingTime, 1000);
+  </script>
+</body>
+</html>

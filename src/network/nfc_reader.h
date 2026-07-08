@@ -15,6 +15,10 @@
 // 防重复读取冷却时间（毫秒）
 // 同一张卡在此时间内只触发一次回调，防止连续触发
 #define NFC_DEBOUNCE_MS 2000
+#define NFC_SCAN_INTERVAL_MS 10
+#define NFC_UID_READ_RETRIES 5
+#define NFC_RESET_AFTER_UID_FAILS 3
+#define NFC_SCAN_LOG_INTERVAL_MS 1000
 
 /**
  * @brief 刷卡结果回调类型

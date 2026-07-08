@@ -14,6 +14,7 @@ void ui_init();
 void ui_set_state_idle(void);
 void ui_set_state_navigating(void);
 void ui_set_state_voice(void);
+void ui_set_state_sos(void);
 
 // ── 数据更新接口 ─────────────────────────────────────────────
 // 更新左侧地图导航路线与右侧导航信息（方向/目的地）

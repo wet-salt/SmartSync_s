@@ -1,158 +1,354 @@
-/**
+﻿/**
  * @file voice_asr.cpp
- * @brief 语音识别模块实现（讯飞开放平台 REST API）
- *
- * 工作流程：
- *   1. asr_start_recording() → 驱动 PDM/I2S 麦克风录制 PCM 音频到 PSRAM 缓冲区
- *   2. asr_stop_and_recognize() → 停止录音，将 PCM 数据 Base64 编码后通过 HTTPS POST
- *      发送到讯飞语音听写接口，解析 JSON 返回识别结果文本
- *   3. 识别完成后调用用户注册的回调函数
- *
- * 讯飞 API 参考：
- *   https://www.xfyun.cn/doc/asr/voicedictation/API.html
- *
- * 依赖库（platformio.ini lib_deps）：
- *   - ArduinoJson
- *   - ESP32 自带 WiFiClientSecure / HTTPClient
- *   - ESP32 自带 driver/i2s
+ * @brief ASR module for ESP32-P4: PDM/I2S recording + iFlytek IAT WebSocket upload.
  */
 
 #include "voice_asr.h"
 #include "wifi_manager.h"
-#include <driver/i2s.h>
-#include <HTTPClient.h>
+#include <ESP_I2S.h>
 #include <WiFiClientSecure.h>
 #include <ArduinoJson.h>
-#include <mbedtls/md.h>      // HMAC-SHA256 签名
-#include <mbedtls/base64.h>  // Base64 编码
+#include <mbedtls/md.h>
+#include <mbedtls/base64.h>
+#include <time.h>
 
-// ======================================================
-//  内部状态
-// ======================================================
 static bool             _is_recording   = false;
-static int16_t*         _pcm_buf        = nullptr;  // PSRAM 中的 PCM 缓冲区
-static size_t           _pcm_samples    = 0;         // 已录制的采样数
+static int16_t*         _pcm_buf        = nullptr;
+static size_t           _pcm_samples    = 0;
 static asr_result_cb_t  _result_cb      = nullptr;
-static bool             _need_recognize = false;     // 停录后触发识别标志
+static bool             _need_recognize = false;
+static uint32_t         _last_read_log_ms = 0;
 
-// ESP32-P4 legacy PDM RX is only supported on I2S0.
-static const i2s_port_t MIC_I2S_PORT = I2S_NUM_0;
+static I2SClass _mic_i2s;
 
-// ======================================================
-//  工具函数：Base64 编码
-// ======================================================
 static String base64_encode_buf(const uint8_t* data, size_t len) {
     size_t out_len = 0;
-    // 计算输出大小（mbedtls 要求 +1 for null terminator）
     mbedtls_base64_encode(nullptr, 0, &out_len, data, len);
-    String result;
-    result.reserve(out_len);
+
     uint8_t* buf = (uint8_t*)malloc(out_len + 1);
     if (!buf) return "";
-    mbedtls_base64_encode(buf, out_len + 1, &out_len, data, len);
+
+    if (mbedtls_base64_encode(buf, out_len + 1, &out_len, data, len) != 0) {
+        free(buf);
+        return "";
+    }
+
     buf[out_len] = '\0';
-    result = String((char*)buf);
+    String result = String((char*)buf);
     free(buf);
     return result;
 }
 
-// ======================================================
-//  工具函数：HMAC-SHA256 签名
-// ======================================================
 static String hmac_sha256_base64(const String& key, const String& msg) {
     uint8_t digest[32];
     mbedtls_md_context_t ctx;
     const mbedtls_md_info_t* info = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+
     mbedtls_md_init(&ctx);
-    mbedtls_md_setup(&ctx, info, 1);
+    if (mbedtls_md_setup(&ctx, info, 1) != 0) {
+        mbedtls_md_free(&ctx);
+        return "";
+    }
     mbedtls_md_hmac_starts(&ctx, (const uint8_t*)key.c_str(), key.length());
     mbedtls_md_hmac_update(&ctx, (const uint8_t*)msg.c_str(), msg.length());
     mbedtls_md_hmac_finish(&ctx, digest);
     mbedtls_md_free(&ctx);
-    return base64_encode_buf(digest, 32);
+
+    return base64_encode_buf(digest, sizeof(digest));
 }
 
-// ======================================================
-//  PDM/I2S 麦克风初始化
-// ======================================================
+static String url_encode(const String& s) {
+    const char* hex = "0123456789ABCDEF";
+    String out;
+    out.reserve(s.length() * 3);
+
+    for (size_t i = 0; i < s.length(); ++i) {
+        uint8_t c = (uint8_t)s[i];
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') {
+            out += (char)c;
+        } else {
+            out += '%';
+            out += hex[c >> 4];
+            out += hex[c & 0x0F];
+        }
+    }
+    return out;
+}
+
+static bool sync_time_if_needed() {
+    time_t now = time(nullptr);
+    if (now > 1700000000) return true;
+
+    Serial.println("[ASR] Syncing network time for iFlytek auth...");
+    configTime(0, 0, "ntp.aliyun.com", "pool.ntp.org", "time.windows.com");
+
+    uint32_t start = millis();
+    while (millis() - start < 5000) {
+        now = time(nullptr);
+        if (now > 1700000000) return true;
+        delay(100);
+    }
+
+    Serial.println("[ASR] Time sync failed; iFlytek may reject auth date.");
+    return false;
+}
+
+static String rfc1123_date() {
+    time_t ts = time(nullptr);
+    char date_buf[64] = {0};
+    struct tm* t = gmtime(&ts);
+    strftime(date_buf, sizeof(date_buf), "%a, %d %b %Y %H:%M:%S GMT", t);
+    return String(date_buf);
+}
+
+static String make_websocket_path(const char* host, const char* path, const String& date) {
+    String sign_origin = "host: ";
+    sign_origin += host;
+    sign_origin += "\ndate: ";
+    sign_origin += date;
+    sign_origin += "\nGET ";
+    sign_origin += path;
+    sign_origin += " HTTP/1.1";
+
+    String signature = hmac_sha256_base64(ASR_API_SEC, sign_origin);
+
+    String auth_origin = "api_key=\"";
+    auth_origin += ASR_API_KEY;
+    auth_origin += "\", algorithm=\"hmac-sha256\", headers=\"host date request-line\", signature=\"";
+    auth_origin += signature;
+    auth_origin += "\"";
+
+    String authorization = base64_encode_buf((const uint8_t*)auth_origin.c_str(), auth_origin.length());
+
+    String full_path = String(path) + "?authorization=" + url_encode(authorization) +
+                       "&date=" + url_encode(date) +
+                       "&host=" + url_encode(host);
+    return full_path;
+}
+
+static bool read_exact(WiFiClientSecure& client, uint8_t* buf, size_t len, uint32_t timeout_ms) {
+    size_t got = 0;
+    uint32_t start = millis();
+    while (got < len && millis() - start < timeout_ms) {
+        int n = client.read(buf + got, len - got);
+        if (n > 0) {
+            got += (size_t)n;
+            start = millis();
+        } else {
+            delay(1);
+        }
+    }
+    return got == len;
+}
+
+static bool websocket_send_text(WiFiClientSecure& client, const String& payload) {
+    size_t len = payload.length();
+    uint8_t header[14];
+    size_t header_len = 0;
+
+    header[header_len++] = 0x81; // FIN + text frame
+    if (len <= 125) {
+        header[header_len++] = 0x80 | (uint8_t)len;
+    } else if (len <= 0xFFFF) {
+        header[header_len++] = 0x80 | 126;
+        header[header_len++] = (len >> 8) & 0xFF;
+        header[header_len++] = len & 0xFF;
+    } else {
+        header[header_len++] = 0x80 | 127;
+        uint64_t l = (uint64_t)len;
+        for (int i = 7; i >= 0; --i) header[header_len++] = (l >> (8 * i)) & 0xFF;
+    }
+
+    uint8_t mask[4];
+    uint32_t r = esp_random();
+    mask[0] = (r >> 24) & 0xFF;
+    mask[1] = (r >> 16) & 0xFF;
+    mask[2] = (r >> 8) & 0xFF;
+    mask[3] = r & 0xFF;
+
+    if (client.write(header, header_len) != header_len) return false;
+    if (client.write(mask, sizeof(mask)) != sizeof(mask)) return false;
+
+    uint8_t chunk[512];
+    size_t offset = 0;
+    while (offset < len) {
+        size_t n = min(sizeof(chunk), len - offset);
+        for (size_t i = 0; i < n; ++i) {
+            chunk[i] = ((uint8_t)payload[offset + i]) ^ mask[(offset + i) & 3];
+        }
+        if (client.write(chunk, n) != n) return false;
+        offset += n;
+    }
+    return true;
+}
+
+static bool websocket_read_text(WiFiClientSecure& client, String& out, uint32_t timeout_ms) {
+    out = "";
+    uint8_t h[2];
+    if (!read_exact(client, h, 2, timeout_ms)) return false;
+
+    uint8_t opcode = h[0] & 0x0F;
+    bool masked = (h[1] & 0x80) != 0;
+    uint64_t len = h[1] & 0x7F;
+
+    if (len == 126) {
+        uint8_t ext[2];
+        if (!read_exact(client, ext, 2, timeout_ms)) return false;
+        len = ((uint16_t)ext[0] << 8) | ext[1];
+    } else if (len == 127) {
+        uint8_t ext[8];
+        if (!read_exact(client, ext, 8, timeout_ms)) return false;
+        len = 0;
+        for (int i = 0; i < 8; ++i) len = (len << 8) | ext[i];
+    }
+
+    uint8_t mask[4] = {0};
+    if (masked && !read_exact(client, mask, 4, timeout_ms)) return false;
+
+    if (opcode == 0x8) {
+        Serial.println("[ASR] WebSocket closed by server.");
+        return false;
+    }
+
+    out.reserve((size_t)min<uint64_t>(len, 4096));
+    uint8_t buf[512];
+    uint64_t offset = 0;
+    while (offset < len) {
+        size_t n = (size_t)min<uint64_t>(sizeof(buf), len - offset);
+        if (!read_exact(client, buf, n, timeout_ms)) return false;
+        for (size_t i = 0; i < n; ++i) {
+            uint8_t c = buf[i];
+            if (masked) c ^= mask[(offset + i) & 3];
+            if (opcode == 0x1 || opcode == 0x0) out += (char)c;
+        }
+        offset += n;
+    }
+
+    return opcode == 0x1 || opcode == 0x0;
+}
+
+static bool websocket_handshake(WiFiClientSecure& client, const char* host, const String& path) {
+    uint8_t random_key[16];
+    for (uint8_t& b : random_key) b = esp_random() & 0xFF;
+    String ws_key = base64_encode_buf(random_key, sizeof(random_key));
+
+    client.printf("GET %s HTTP/1.1\r\n", path.c_str());
+    client.printf("Host: %s\r\n", host);
+    client.print("Upgrade: websocket\r\n");
+    client.print("Connection: Upgrade\r\n");
+    client.printf("Sec-WebSocket-Key: %s\r\n", ws_key.c_str());
+    client.print("Sec-WebSocket-Version: 13\r\n\r\n");
+
+    String status = client.readStringUntil('\n');
+    status.trim();
+    Serial.printf("[ASR] WebSocket handshake: %s\n", status.c_str());
+    if (!status.startsWith("HTTP/1.1 101") && !status.startsWith("HTTP/1.0 101")) {
+        while (client.available()) Serial.write(client.read());
+        return false;
+    }
+
+    while (client.connected()) {
+        String line = client.readStringUntil('\n');
+        line.trim();
+        if (line.length() == 0) break;
+    }
+    return true;
+}
+
+static String make_iat_frame(int status, const uint8_t* audio, size_t audio_len) {
+    JsonDocument doc;
+    doc["common"]["app_id"] = ASR_APPID;
+    doc["business"]["language"] = "zh_cn";
+    doc["business"]["domain"] = "iat";
+    doc["business"]["accent"] = "mandarin";
+    doc["business"]["vad_eos"] = 5000;
+    doc["data"]["status"] = status;
+    doc["data"]["format"] = "audio/L16;rate=16000";
+    doc["data"]["encoding"] = "raw";
+    doc["data"]["audio"] = audio_len ? base64_encode_buf(audio, audio_len) : "";
+
+    String frame;
+    serializeJson(doc, frame);
+    return frame;
+}
+
+static bool process_iat_response(const String& resp, String& result_text, bool& final_status) {
+    Serial.printf("[ASR] IAT response: %s\n", resp.c_str());
+
+    JsonDocument doc;
+    DeserializationError err = deserializeJson(doc, resp);
+    if (err) {
+        Serial.printf("[ASR] JSON parse failed: %s\n", err.c_str());
+        return false;
+    }
+
+    int code = doc["code"].as<int>();
+    if (code != 0) {
+        Serial.printf("[ASR] iFlytek error code=%d message=%s\n",
+                      code, doc["message"].as<const char*>() ?: "");
+        return false;
+    }
+
+    int status = doc["data"]["status"].as<int>();
+    final_status = (status == 2);
+
+    JsonArray ws = doc["data"]["result"]["ws"].as<JsonArray>();
+    for (JsonObject word_obj : ws) {
+        JsonArray cw = word_obj["cw"].as<JsonArray>();
+        if (!cw.isNull() && cw.size() > 0) {
+            const char* w = cw[0]["w"] | "";
+            result_text += w;
+        }
+    }
+    return true;
+}
+
 bool asr_init() {
-    // 先在 PSRAM 中申请录音缓冲区
     _pcm_buf = (int16_t*)ps_malloc(ASR_BUF_SIZE);
     if (!_pcm_buf) {
-        Serial.println("[ASR] ✗ PSRAM 不足，无法分配录音缓冲区！");
+        Serial.println("[ASR] PSRAM allocation failed.");
         return false;
     }
     memset(_pcm_buf, 0, ASR_BUF_SIZE);
 
-    // 配置 I2S（PDM 输入模式）
-    i2s_config_t cfg = {
-        .mode                 = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_RX | I2S_MODE_PDM),
-        .sample_rate          = ASR_SAMPLE_RATE,
-        .bits_per_sample      = I2S_BITS_PER_SAMPLE_16BIT,
-        .channel_format       = I2S_CHANNEL_FMT_ONLY_LEFT,
-        .communication_format = I2S_COMM_FORMAT_STAND_I2S,
-        .intr_alloc_flags     = ESP_INTR_FLAG_LEVEL1,
-        .dma_buf_count        = 4,
-        .dma_buf_len          = 512,
-        .use_apll             = false,
-    };
-    i2s_pin_config_t pins = {
-        .bck_io_num   = ASR_MIC_CLK,
-        .ws_io_num    = I2S_PIN_NO_CHANGE,
-        .data_out_num = I2S_PIN_NO_CHANGE,
-        .data_in_num  = ASR_MIC_DATA,
-    };
+    _mic_i2s.setTimeout(50);
+    _mic_i2s.setPinsPdmRx(ASR_MIC_CLK, ASR_MIC_DATA);
 
-    esp_err_t ret = i2s_driver_install(MIC_I2S_PORT, &cfg, 0, NULL);
-    if (ret != ESP_OK) {
-        Serial.printf("[ASR] ✗ I2S 驱动安装失败: %d\n", ret);
+    if (!_mic_i2s.begin(I2S_MODE_PDM_RX,
+                        ASR_SAMPLE_RATE,
+                        I2S_DATA_BIT_WIDTH_16BIT,
+                        I2S_SLOT_MODE_MONO)) {
+        Serial.printf("[ASR] PDM RX begin failed, lastError=%d\n", _mic_i2s.lastError());
         free(_pcm_buf);
         _pcm_buf = nullptr;
         return false;
     }
-    ret = i2s_set_pin(MIC_I2S_PORT, &pins);
-    if (ret != ESP_OK) {
-        Serial.printf("[ASR] ✗ I2S 引脚配置失败: %d\n", ret);
-        i2s_driver_uninstall(MIC_I2S_PORT);
-        free(_pcm_buf);
-        _pcm_buf = nullptr;
-        return false;
-    }
-    i2s_zero_dma_buffer(MIC_I2S_PORT);
 
-    Serial.println("[ASR] ✓ 麦克风初始化成功");
+    Serial.printf("[ASR] PDM RX initialized. CLK=%d DATA=%d rate=%d\n",
+                  ASR_MIC_CLK, ASR_MIC_DATA, ASR_SAMPLE_RATE);
     return true;
 }
 
-// ======================================================
-//  注册回调
-// ======================================================
 void asr_set_result_callback(asr_result_cb_t callback) {
     _result_cb = callback;
 }
 
-// ======================================================
-//  开始录音
-// ======================================================
 void asr_start_recording() {
     if (_is_recording || !_pcm_buf) return;
     _pcm_samples = 0;
     memset(_pcm_buf, 0, ASR_BUF_SIZE);
-    i2s_start(MIC_I2S_PORT);
+    _last_read_log_ms = millis();
     _is_recording   = true;
     _need_recognize = false;
-    Serial.println("[ASR] 🎙 开始录音...");
+    Serial.println("[ASR] Recording started.");
 }
 
-// ======================================================
-//  停止录音，触发识别
-// ======================================================
 void asr_stop_and_recognize() {
     if (!_is_recording) return;
-    i2s_stop(MIC_I2S_PORT);
     _is_recording   = false;
     _need_recognize = true;
-    Serial.printf("[ASR] ⏹ 停止录音，已采集 %u 个采样（%.1f 秒）\n",
+    Serial.printf("[ASR] Recording stopped: %u samples, %.2f sec.\n",
                   (unsigned)_pcm_samples,
                   (float)_pcm_samples / ASR_SAMPLE_RATE);
 }
@@ -161,166 +357,137 @@ bool asr_is_recording() {
     return _is_recording;
 }
 
-// ======================================================
-//  内部：调用讯飞语音听写 REST API
-// ======================================================
 static void _do_recognize() {
     if (!wifi_manager_is_connected()) {
-        Serial.println("[ASR] ✗ Wi-Fi 未连接，无法识别");
-        if (_result_cb) _result_cb("");
-        return;
-    }
-    if (_pcm_samples == 0) {
-        Serial.println("[ASR] ✗ 录音内容为空");
+        Serial.println("[ASR] Wi-Fi is not connected.");
         if (_result_cb) _result_cb("");
         return;
     }
 
-    Serial.println("[ASR] 📤 正在上传音频到讯飞 ASR...");
+    if (_pcm_samples < ASR_SAMPLE_RATE / 5) {
+        Serial.printf("[ASR] Audio too short or empty: %u samples.\n", (unsigned)_pcm_samples);
+        if (_result_cb) _result_cb("");
+        return;
+    }
 
-    // ---- 讯飞 REST API 鉴权 ----
-    // 请求 URL（语音听写 v2 HTTP 接口）
-    // 文档：https://www.xfyun.cn/doc/asr/voicedictation/API.html
+    sync_time_if_needed();
+
     const char* host = "iat-api.xfyun.cn";
-    const int   port = 443;
-    String path = "/v2/iat";
+    const char* api_path = "/v2/iat";
+    String date = rfc1123_date();
+    String ws_path = make_websocket_path(host, api_path, date);
 
-    // 当前时间戳（需要 NTP 同步，若无则用固定时间戳仅用于测试）
-    time_t ts = time(nullptr);
-    if (ts < 1000000) ts = 1746460000; // 后备固定值（2026-05-05 UTC）
-
-    // 构造签名字符串：host + date + path
-    char date_buf[64];
-    struct tm* t = gmtime(&ts);
-    strftime(date_buf, sizeof(date_buf), "%a, %d %b %Y %H:%M:%S GMT", t);
-
-    String sign_origin = "host: ";
-    sign_origin += host;
-    sign_origin += "\ndate: ";
-    sign_origin += date_buf;
-    sign_origin += "\nPOST ";
-    sign_origin += path;
-    sign_origin += " HTTP/1.1";
-
-    String signature = hmac_sha256_base64(ASR_API_SEC, sign_origin);
-    String auth_origin = "api_key=\"";
-    auth_origin += ASR_API_KEY;
-    auth_origin += "\", algorithm=\"hmac-sha256\", headers=\"host date request-line\", signature=\"";
-    auth_origin += signature;
-    auth_origin += "\"";
-    String authorization = base64_encode_buf((uint8_t*)auth_origin.c_str(), auth_origin.length());
-
-    // ---- 构造 JSON 请求体 ----
-    // PCM 数据 Base64 编码
-    size_t pcm_bytes = _pcm_samples * sizeof(int16_t);
-    String audio_b64 = base64_encode_buf((uint8_t*)_pcm_buf, pcm_bytes);
-
-    // JSON body（讯飞格式）
-    JsonDocument doc;
-    doc["common"]["app_id"] = ASR_APPID;
-    doc["business"]["language"]  = "zh_cn";
-    doc["business"]["domain"]    = "iat";
-    doc["business"]["accent"]    = "mandarin";
-    doc["business"]["format"]    = "audio/L16;rate=16000";
-    doc["business"]["encoding"]  = "raw";
-    doc["data"]["status"]        = 2; // 2 = 最后一帧（一次性发完）
-    doc["data"]["format"]        = "audio/L16;rate=16000";
-    doc["data"]["encoding"]      = "raw";
-    doc["data"]["audio"]         = audio_b64;
-
-    String body;
-    serializeJson(doc, body);
-
-    // ---- HTTPS POST ----
     WiFiClientSecure client;
-    client.setInsecure(); // 跳过证书验证（生产环境请使用正确的根证书）
+    client.setInsecure();
+    client.setTimeout(8000);
 
-    HTTPClient http;
-    String url = "https://";
-    url += host;
-    url += path;
-    url += "?authorization=";
-    url += authorization;
-    url += "&date=";
-    url += date_buf;
-    url += "&host=";
-    url += host;
-
-    http.begin(client, url);
-    http.addHeader("Content-Type", "application/json");
-    http.setTimeout(10000);
-
-    int code = http.POST(body);
-    if (code != 200) {
-        Serial.printf("[ASR] ✗ HTTP 错误: %d\n", code);
-        if (_result_cb) _result_cb("");
-        http.end();
-        return;
-    }
-
-    // ---- 解析响应 ----
-    String resp = http.getString();
-    http.end();
-    Serial.printf("[ASR] 响应: %s\n", resp.c_str());
-
-    JsonDocument resp_doc;
-    DeserializationError err = deserializeJson(resp_doc, resp);
-    if (err) {
-        Serial.printf("[ASR] ✗ JSON 解析失败: %s\n", err.c_str());
+    Serial.printf("[ASR] Connecting to iFlytek IAT WebSocket, samples=%u.\n", (unsigned)_pcm_samples);
+    if (!client.connect(host, 443)) {
+        Serial.println("[ASR] TLS connect failed.");
         if (_result_cb) _result_cb("");
         return;
     }
 
-    // 讯飞返回格式：{"code":0,"message":"success","sid":"...","data":{"result":{"ws":[...],...},"status":2}}
-    int resp_code = resp_doc["code"].as<int>();
-    if (resp_code != 0) {
-        Serial.printf("[ASR] ✗ 识别失败，code=%d msg=%s\n",
-                      resp_code, resp_doc["message"].as<const char*>());
+    if (!websocket_handshake(client, host, ws_path)) {
+        Serial.println("[ASR] WebSocket handshake failed.");
+        client.stop();
         if (_result_cb) _result_cb("");
         return;
     }
 
-    // 拼接所有词语
-    String result_text = "";
-    JsonArray ws = resp_doc["data"]["result"]["ws"].as<JsonArray>();
-    for (JsonObject word_obj : ws) {
-        JsonArray cw = word_obj["cw"].as<JsonArray>();
-        for (JsonObject char_obj : cw) {
-            result_text += char_obj["w"].as<const char*>();
+    const size_t pcm_bytes = _pcm_samples * sizeof(int16_t);
+    const uint8_t* pcm = (const uint8_t*)_pcm_buf;
+    const size_t frame_bytes = 1280; // 40 ms at 16 kHz/16-bit/mono.
+    size_t offset = 0;
+    bool ok = true;
+    bool got_final = false;
+    String result_text;
+
+    while (offset < pcm_bytes && ok) {
+        size_t n = min(frame_bytes, pcm_bytes - offset);
+        int status;
+        if (offset == 0) status = 0;
+        else if (offset + n >= pcm_bytes) status = 2;
+        else status = 1;
+
+        // If there is only one frame, still mark it as first frame; send an empty final frame after it.
+        String frame = make_iat_frame(status, pcm + offset, n);
+        ok = websocket_send_text(client, frame);
+        offset += n;
+
+        uint32_t drain_start = millis();
+        while (client.connected() && millis() - drain_start < 20) {
+            if (!client.available()) break;
+            String resp;
+            if (websocket_read_text(client, resp, 50) && resp.length()) {
+                bool final_status = false;
+                if (!process_iat_response(resp, result_text, final_status)) ok = false;
+                if (final_status) got_final = true;
+            }
+        }
+
+        delay(40);
+    }
+
+    if (ok && pcm_bytes <= frame_bytes) {
+        String last = make_iat_frame(2, nullptr, 0);
+        ok = websocket_send_text(client, last);
+    }
+
+    uint32_t wait_start = millis();
+    while (ok && client.connected() && !got_final && millis() - wait_start < 12000) {
+        String resp;
+        if (websocket_read_text(client, resp, 1000) && resp.length()) {
+            bool final_status = false;
+            if (!process_iat_response(resp, result_text, final_status)) ok = false;
+            if (final_status) got_final = true;
         }
     }
 
-    Serial.printf("[ASR] ✓ 识别结果: %s\n", result_text.c_str());
+    client.stop();
+
+    if (!ok) {
+        Serial.println("[ASR] Recognition failed. See previous iFlytek/WebSocket log.");
+        if (_result_cb) _result_cb("");
+        return;
+    }
+
+    result_text.trim();
+    Serial.printf("[ASR] Recognition result: %s\n", result_text.c_str());
     if (_result_cb) _result_cb(result_text);
 }
 
-// ======================================================
-//  loop() 驱动函数
-// ======================================================
 void asr_loop() {
-    // 录音中：从 I2S 持续读取 PCM 数据
     if (_is_recording) {
         size_t max_samples = ASR_BUF_SIZE / sizeof(int16_t);
         if (_pcm_samples < max_samples) {
             size_t to_read = min((size_t)512, max_samples - _pcm_samples);
-            size_t bytes_read = 0;
-            i2s_read(MIC_I2S_PORT,
-                     _pcm_buf + _pcm_samples,
-                     to_read * sizeof(int16_t),
-                     &bytes_read,
-                     10 / portTICK_PERIOD_MS);
+            size_t bytes_read = _mic_i2s.readBytes((char *)(_pcm_buf + _pcm_samples),
+                                                   to_read * sizeof(int16_t));
             _pcm_samples += bytes_read / sizeof(int16_t);
+
+            uint32_t now = millis();
+            if (now - _last_read_log_ms >= 1000) {
+                _last_read_log_ms = now;
+                Serial.printf("[ASR] PDM read bytes=%u total_samples=%u lastError=%d\n",
+                              (unsigned)bytes_read,
+                              (unsigned)_pcm_samples,
+                              _mic_i2s.lastError());
+            }
         } else {
-            // 缓冲区满，自动停止
-            Serial.println("[ASR] ⚠ 录音已达最大时长，自动停止");
+            Serial.println("[ASR] Max record duration reached; stopping.");
             asr_stop_and_recognize();
         }
         return;
     }
 
-    // 需要识别
     if (_need_recognize) {
         _need_recognize = false;
         _do_recognize();
     }
 }
+
+
+
+
+

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * @file main.cpp
  * @brief SmartSync 智环引诊终端 —— 主程序
  * @version 3.0
@@ -31,8 +31,11 @@
 #include "lvgl_port_v9.h"
 #include "ui/ui.h"
 #include "network/wifi_manager.h"
+#include "network/backend_client.h"
+#include "ESP_HostedOTA.h"
 #include "network/nfc_reader.h"
 #include "voice/voice_asr.h"
+#include "audio/audio_player.h"
 
 // ======================================================
 //  外部 C 函数声明（由厂商驱动提供）
@@ -56,28 +59,28 @@ void my_trace(const char* msg) {
 //  nfc_reader 检测到卡片后调用此函数（已内置防抖）
 // ======================================================
 static void on_card_read(const String& uid) {
-    // ------- 示例：静态匹配（开发阶段使用）-------
-    // 实际项目请在此发 HTTP GET 请求查询后端：
-    //   http://<后端IP>/api/patient?uid=<uid>
-    //   → 解析 JSON 获取 patient_name / direction / destination
-    const char* direction   = "向右";
-    const char* destination = "心电图室";
+    BackendNavigationResult nav;
+    if (!backend_client_navigate_nfc(uid, nav)) {
+        Serial.printf("[NFC 回调] UID=%s -> 后端导航失败\n", uid.c_str());
+        return;
+    }
 
-    Serial.printf("[NFC 回调] UID=%s → 目的地: %s\n", uid.c_str(), destination);
+    Serial.printf("[NFC 回调] UID=%s -> 目的地: %s\n",
+                  uid.c_str(), nav.destination.c_str());
 
     if (lvgl_port_lock(-1)) {
-        ui_set_nav_info(direction, destination);
+        ui_set_nav_info(nav.direction.c_str(), nav.destination.c_str());
         ui_set_state_navigating();
         lvgl_port_unlock();
     }
 }
-
 // ======================================================
 //  语音识别回调
 //  ASR 识别完成后调用此函数
 // ======================================================
 static void on_asr_result(const String& text) {
     Serial.printf("[ASR 回调] 识别结果: \"%s\"\n", text.c_str());
+    if (text.length() > 0) audio_player_play_prompt(text.c_str());
 
     if (lvgl_port_lock(-1)) {
         ui_set_asr_result(text.length() > 0
@@ -90,6 +93,23 @@ static void on_asr_result(const String& text) {
 // ======================================================
 //  setup()
 // ======================================================
+static bool network_services_started = false;
+
+static void start_network_services_once() {
+    if (network_services_started || !wifi_manager_is_connected()) return;
+
+    Serial.println("[INIT] Checking ESP-Hosted C6 firmware...");
+    if (updateEspHostedSlave()) {
+        Serial.println("[INIT] ESP-Hosted C6 update complete. Restarting...");
+        delay(500);
+        ESP.restart();
+    }
+
+    configTime(8 * 3600, 0, "pool.ntp.org", "time.aliyun.com");
+    Serial.println("[INIT] NTP 时间同步已启动");
+    backend_client_login();
+    network_services_started = true;
+}
 void setup() {
     Serial.begin(115200);
     Serial.setDebugOutput(true);
@@ -111,29 +131,40 @@ void setup() {
         lvgl_port_unlock();
     }
 
-    // ── ② Wi-Fi 配网 / 连接 ──────────────────────────────
+    // ── ② 喇叭 / 语音播报诊断 ────────────────────────────
+    // PA_CTRL 使用独立的 GPIO53，不与 ESP-Hosted SDIO 引脚冲突。
+    // 功放保持可用，供启动诊断音和后续语音播报共用。
+    Serial.println("[INIT] ③ 初始化喇叭...");
+    if (audio_player_init()) {
+        audio_player_play_test_tone(740, 700);
+        delay(160);
+        audio_player_play_test_tone(980, 700);
+        delay(160);
+        audio_player_play_test_tone(1220, 700);
+        Serial.println("[INIT] 喇叭诊断音播放完成");
+    } else {
+        Serial.println("[INIT] ⚠ 喇叭初始化失败，播报功能不可用");
+    }
+
+    // ── ③ Wi-Fi 配网 / 连接 ──────────────────────────────
     // wifi_manager_begin() 内部逻辑：
     //   有凭据 → 尝试 STA 连接 → 成功返回 true
     //   无凭据 / 连接失败 → 启动 AP 配网热点 → 返回 false
     // 无论成功与否，loop() 中都需调用 wifi_manager_loop()
-    Serial.println("[INIT] ③ 初始化 Wi-Fi...");
+    Serial.println("[INIT] ④ 初始化 Wi-Fi...");
     bool wifi_ok = wifi_manager_begin();
     if (wifi_ok) {
-        // 同步 NTP 时间（讯飞 ASR 签名需要准确时间戳）
-        configTime(8 * 3600, 0, "pool.ntp.org", "time.aliyun.com");
-        Serial.println("[INIT] NTP 时间同步已启动");
+        start_network_services_once();
     } else {
-        // AP 配网模式，Wi-Fi 功能暂不可用
-        // 提示信息已在 wifi_manager_begin() 内部打印
+        Serial.println("[INIT] Wi-Fi 尚未连接；固定凭据已保留，主循环将自动重试。");
     }
-
-    // ── ③ NFC 读卡器 ─────────────────────────────────────
-    Serial.println("[INIT] ④ 初始化 NFC 读卡器...");
+    // ── ④ NFC 读卡器 ─────────────────────────────────────
+    Serial.println("[INIT] ⑤ 初始化 NFC 读卡器...");
     nfc_reader_begin(on_card_read);
     // 初始化失败不致命，loop 中继续轮询（接线修正后自动恢复）
 
-    // ── ④ 麦克风 / 语音识别 ──────────────────────────────
-    Serial.println("[INIT] ⑤ 初始化麦克风...");
+    // ── ⑤ 麦克风 / 语音识别 ──────────────────────────────
+    Serial.println("[INIT] ⑥ 初始化麦克风...");
     if (asr_init()) {
         asr_set_result_callback(on_asr_result);
         ui_set_voice_callbacks(asr_start_recording,
@@ -153,6 +184,7 @@ void setup() {
 void loop() {
     // ① Wi-Fi 维护 / AP 配网 HTTP 服务（必须每帧调用）
     wifi_manager_loop();
+    start_network_services_once();
 
     // ② NFC 轮询（内部含防抖，可高频调用）
     nfc_reader_loop();

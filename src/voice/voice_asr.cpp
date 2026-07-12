@@ -11,6 +11,7 @@
 #include <mbedtls/md.h>
 #include <mbedtls/base64.h>
 #include <time.h>
+#include <math.h>
 
 static bool             _is_recording   = false;
 static int16_t*         _pcm_buf        = nullptr;
@@ -20,6 +21,55 @@ static bool             _need_recognize = false;
 static uint32_t         _last_read_log_ms = 0;
 
 static I2SClass _mic_i2s;
+
+static void log_pcm_stats() {
+    if (!_pcm_buf || _pcm_samples == 0) {
+        Serial.println("[ASR] Audio stats: no PCM samples.");
+        return;
+    }
+
+    int16_t min_sample = 32767;
+    int16_t max_sample = -32768;
+    uint32_t zero_count = 0;
+    uint32_t clipped_count = 0;
+    uint64_t abs_sum = 0;
+    double square_sum = 0.0;
+
+    for (size_t i = 0; i < _pcm_samples; ++i) {
+        int16_t s = _pcm_buf[i];
+        if (s < min_sample) min_sample = s;
+        if (s > max_sample) max_sample = s;
+        int32_t a = s < 0 ? -(int32_t)s : (int32_t)s;
+        abs_sum += (uint32_t)a;
+        square_sum += (double)s * (double)s;
+        if (s == 0) ++zero_count;
+        if (s <= -32760 || s >= 32760) ++clipped_count;
+    }
+
+    float avg_abs = (float)abs_sum / (float)_pcm_samples;
+    float rms = sqrt(square_sum / (double)_pcm_samples);
+    float zero_pct = 100.0f * (float)zero_count / (float)_pcm_samples;
+    float clipped_pct = 100.0f * (float)clipped_count / (float)_pcm_samples;
+
+    Serial.printf("[ASR] Audio stats: min=%d max=%d avgAbs=%.1f rms=%.1f zero=%.1f%% clipped=%.1f%%\n",
+                  min_sample, max_sample, avg_abs, rms, zero_pct, clipped_pct);
+    Serial.printf("[ASR] Audio first samples: %d,%d,%d,%d,%d,%d,%d,%d\n",
+                  _pcm_samples > 0 ? _pcm_buf[0] : 0,
+                  _pcm_samples > 1 ? _pcm_buf[1] : 0,
+                  _pcm_samples > 2 ? _pcm_buf[2] : 0,
+                  _pcm_samples > 3 ? _pcm_buf[3] : 0,
+                  _pcm_samples > 4 ? _pcm_buf[4] : 0,
+                  _pcm_samples > 5 ? _pcm_buf[5] : 0,
+                  _pcm_samples > 6 ? _pcm_buf[6] : 0,
+                  _pcm_samples > 7 ? _pcm_buf[7] : 0);
+
+    if (rms < 80.0f) {
+        Serial.println("[ASR] Audio warning: PCM level is very low; microphone may be silent, disconnected, or using wrong pins.");
+    } else if (clipped_pct > 20.0f) {
+        Serial.println("[ASR] Audio warning: PCM is heavily clipped; check microphone format/pins/gain.");
+    }
+}
+
 
 static String base64_encode_buf(const uint8_t* data, size_t len) {
     size_t out_len = 0;
@@ -351,6 +401,7 @@ void asr_stop_and_recognize() {
     Serial.printf("[ASR] Recording stopped: %u samples, %.2f sec.\n",
                   (unsigned)_pcm_samples,
                   (float)_pcm_samples / ASR_SAMPLE_RATE);
+    log_pcm_stats();
 }
 
 bool asr_is_recording() {
@@ -486,6 +537,8 @@ void asr_loop() {
         _do_recognize();
     }
 }
+
+
 
 
 

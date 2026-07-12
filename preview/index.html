@@ -124,6 +124,7 @@
     }
 
     .state-nav .route,
+    .state-washroom .route,
     .state-voice .route {
       display: block;
     }
@@ -145,6 +146,7 @@
 
     .state-idle .panel-idle,
     .state-nav .panel-nav,
+    .state-washroom .panel-nav,
     .state-voice .panel-voice,
     .state-sos .panel-sos {
       display: flex;
@@ -187,6 +189,21 @@
       border-left: 100px solid var(--route);
     }
 
+    .state-washroom .arrow::before {
+      left: 150px;
+      top: 70px;
+      width: 60px;
+      height: 110px;
+    }
+
+    .state-washroom .arrow::after {
+      left: 90px;
+      top: 0;
+      border-left: 90px solid transparent;
+      border-right: 90px solid transparent;
+      border-bottom: 90px solid var(--route);
+      border-top: 0;
+    }
     .nav-dir {
       font-size: 40px;
       font-weight: 800;
@@ -423,7 +440,7 @@
       height: 100px;
       padding: 0 32px;
       display: grid;
-      grid-template-columns: minmax(0, 1fr) 260px 260px 260px;
+      grid-template-columns: minmax(0, 1fr) 72px 260px 260px 260px;
       column-gap: 28px;
       align-items: center;
       background: var(--bg);
@@ -467,8 +484,28 @@
       cursor: pointer;
     }
 
-    .btn-reset {
+
+    .btn-translate {
       grid-column: 2;
+      justify-self: center;
+      width: 72px;
+      height: 72px;
+      padding: 0;
+      background: #fff;
+      color: var(--navy);
+      border: 2px solid #c0c0c0;
+      display: grid;
+      place-items: center;
+    }
+
+    .btn-translate svg {
+      width: 44px;
+      height: 44px;
+      fill: currentColor;
+    }
+
+    .btn-reset {
+      grid-column: 3;
       justify-self: center;
       background: #fff;
       color: var(--navy);
@@ -476,7 +513,7 @@
     }
 
     .btn-voice {
-      grid-column: 3;
+      grid-column: 4;
       justify-self: center;
       background: var(--blue);
       color: #fff;
@@ -496,7 +533,7 @@
     }
 
     .btn-sos {
-      grid-column: 4;
+      grid-column: 5;
       justify-self: end;
       background: var(--red);
       color: #fff;
@@ -528,20 +565,20 @@
     <main id="screen" class="screen state-idle" aria-label="SmartSync preview">
       <header class="header">
         <div id="beijingTime">--年--月--日 --:--</div>
-        <div>子站 no.12</div>
+        <div id="terminalLabel">子站 no.12</div>
       </header>
 
       <section class="main" data-fallback>
         <div class="map" data-fallback>
-          <div class="room washroom"><div class="name">洗手间</div></div>
-          <div class="room registration dark"><div class="name">登记|报告<br>收费|打印</div></div>
-          <div class="room exam"><div class="name">总检室</div></div>
-          <div class="room waiting"><div class="name">候诊区</div></div>
-          <div class="room dept1 dark"><div class="name">B2口腔</div></div>
-          <div class="room dept2 dark"><div class="name">B5B超</div></div>
+          <div class="room washroom"><div id="roomWashroom" class="name">洗手间</div></div>
+          <div class="room registration dark"><div id="roomRegistration" class="name">登记|报告<br>收费|打印</div></div>
+          <div class="room exam"><div id="roomExam" class="name">总检室</div></div>
+          <div class="room waiting"><div id="roomWaiting" class="name">候诊区</div></div>
+          <div class="room dept1 dark"><div id="roomDept1" class="name">B2口腔</div></div>
+          <div class="room dept2 dark"><div id="roomDept2" class="name">B5B超</div></div>
           <svg class="route" viewBox="0 0 620 620" aria-hidden="true">
-            <polyline points="275,395 275,240 560,240" fill="none" stroke="#ffc000" stroke-width="12" stroke-linecap="round" stroke-dasharray="20 10"/>
-            <polyline points="530,210 570,240 530,270" fill="none" stroke="#ffc000" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+            <polyline id="routeLine" points="275,395 275,240 560,240" fill="none" stroke="#ffc000" stroke-width="12" stroke-linecap="round" stroke-dasharray="20 10"/>
+            <polyline id="routeHead" points="530,210 570,240 530,270" fill="none" stroke="#ffc000" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
           <div class="location"></div>
         </div>
@@ -570,9 +607,9 @@
           </div>
           <div class="panel panel-sos">
             <div class="sos-icon">!</div>
-            <div class="sos-title">紧急求助已发起</div>
-            <div class="sos-subtitle">请保持在当前位置，工作人员正在赶来。</div>
-            <div class="sos-card">
+            <div id="sosTitle" class="sos-title">紧急求助已发起</div>
+            <div id="sosSubtitle" class="sos-subtitle">请保持在当前位置，工作人员正在赶来。</div>
+            <div id="sosCard" class="sos-card">
               已通知护士站与导诊台<br>
               当前位置：子站 no.12 附近
             </div>
@@ -582,16 +619,18 @@
 
       <footer class="footer">
         <div class="status">
-          <div class="status-row"><span class="dot"></span><span>您所在位置</span></div>
+          <div class="status-row"><span class="dot"></span><span id="locationLabel">您所在位置</span></div>
           <div class="status-row"><span class="dot"></span><span id="statusText">待机中……</span></div>
         </div>
+        <button id="translateBtn" class="btn btn-translate" type="button" aria-label="Translate to English">
+          <svg viewBox="0 0 1024 1024" aria-hidden="true"><path d="M608 416h288c35.36 0 64 28.48 64 64v416c0 35.36-28.48 64-64 64H480c-35.36 0-64-28.48-64-64v-288H128c-35.36 0-64-28.48-64-64V128c0-35.36 28.48-64 64-64h416c35.36 0 64 28.48 64 64v288z m0 64v64c0 35.36-28.48 64-64 64h-64v256.032c0 17.664 14.304 31.968 31.968 31.968H864a31.968 31.968 0 0 0 31.968-31.968V512a31.968 31.968 0 0 0-31.968-31.968H608zM128 159.968V512c0 17.664 14.304 31.968 31.968 31.968H512a31.968 31.968 0 0 0 31.968-31.968V160A31.968 31.968 0 0 0 512.032 128H160A31.968 31.968 0 0 0 128 159.968z m64 244.288V243.36h112.736V176h46.752c6.4.928 9.632 1.824 9.632 2.752a10.56 10.56 0 0 1-1.376 4.128c-2.752 7.328-4.128 16.032-4.128 26.112v34.368h119.648v156.768h-50.88v-20.64h-68.768v118.272H306.112v-118.272H238.752v24.768H192z m46.72-122.368v60.48h67.392V281.92H238.752z m185.664 60.48V281.92h-68.768v60.48h68.768z m203.84 488H576L668.128 576h64.64l89.344 254.4h-54.976l-19.264-53.664h-100.384l-19.232 53.632z m33.024-96.256h72.864l-34.368-108.608h-1.376l-37.12 108.608zM896 320h-64a128 128 0 0 0-128-128V128a192 192 0 0 1 192 192zM128 704h64a128 128 0 0 0 128 128v64a192 192 0 0 1-192-192z"/></svg>
+        </button>
         <button id="resetBtn" class="btn btn-reset" type="button">‹ 复位</button>
         <button id="voiceBtn" class="btn btn-voice" type="button">语音咨询</button>
         <button id="sosBtn" class="btn btn-sos" type="button">紧急求助</button>
       </footer>
     </main>
   </div>
-  <div class="hint">空白区域点击 = 模拟 NFC；复位 = 回主页</div>
 
   <script>
     const screen = document.getElementById("screen");
@@ -600,60 +639,144 @@
     const asrResult = document.getElementById("asrResult");
     const voiceToggle = document.getElementById("voiceToggle");
     const beijingTime = document.getElementById("beijingTime");
+    const routeLine = document.getElementById("routeLine");
+    const routeHead = document.getElementById("routeHead");
+    const navDir = document.querySelector(".nav-dir");
+    const navDest = document.querySelector(".nav-dest");
+
+    let isEnglish = false;
+
+    function txt(cn, en) {
+      return isEnglish ? en : cn;
+    }
+
+    function applyLanguage() {
+      document.getElementById("terminalLabel").textContent = txt("子站 no.12", "Station no.12");
+      document.getElementById("roomWashroom").textContent = txt("洗手间", "Restroom");
+      document.getElementById("roomRegistration").innerHTML = txt("登记|报告<br>收费|打印", "Check-in|Report<br>Payment|Print");
+      document.getElementById("roomExam").textContent = txt("总检室", "General Exam");
+      document.getElementById("roomWaiting").textContent = txt("候诊区", "Waiting Area");
+      document.getElementById("roomDept1").textContent = txt("B2口腔", "B2 Dental");
+      document.getElementById("roomDept2").textContent = txt("B5B超", "B5 Ultrasound");
+      document.querySelector(".voice-title").textContent = txt("AI 语音咨询", "AI Voice Consultation");
+      document.getElementById("locationLabel").textContent = txt("您所在位置", "Your Location");
+      document.getElementById("resetBtn").textContent = txt("‹ 复位", "‹ Reset");
+      document.getElementById("sosBtn").textContent = txt("紧急求助", "Emergency");
+      document.getElementById("sosTitle").textContent = txt("紧急求助已发起", "Emergency Help Sent");
+      document.getElementById("sosSubtitle").textContent = txt("请保持在当前位置，工作人员正在赶来。", "Please stay here. Staff are on the way.");
+      document.getElementById("sosCard").innerHTML = txt("已通知护士站与导诊台<br>当前位置：子站 no.12 附近", "Nurse station and guide desk notified<br>Current location: near Station no.12");
+      setState(state);
+    }
 
     let state = "idle";
     let recording = false;
+    let voiceDemoStep = 0;
+
+    function resetVoiceDemoStep() {
+      voiceDemoStep = 0;
+    }
+
+    function advanceVoiceDemo() {
+      if (state !== "voice" || recording || voiceDemoStep === 0) return;
+
+      if (voiceDemoStep === 1) {
+        voiceHint.textContent = txt("识别完成", "Recognition complete");
+        asrResult.textContent = txt("我想先去厕所，你来帮我规划路线。", "I want to go to the restroom first. Please plan a route for me.");
+        voiceDemoStep = 2;
+      } else if (voiceDemoStep === 2) {
+        voiceHint.textContent = txt("路线规划中……", "Planning route...");
+        asrResult.textContent = txt("正在为您规划去洗手间的路线", "Planning a route to the restroom");
+        voiceDemoStep = 3;
+      } else {
+        setState("washroom");
+      }
+    }
+
+    function setDefaultRoute() {
+      routeLine.setAttribute("points", "275,395 275,240 560,240");
+      routeHead.setAttribute("points", "530,210 570,240 530,270");
+      navDir.textContent = txt("请向右走", "Please turn right");
+      navDest.textContent = txt("目的地：心电图室", "Destination: ECG Room");
+    }
+
+    function setWashroomRoute() {
+      routeLine.setAttribute("points", "275,395 275,240 130,240 130,200");
+      routeHead.setAttribute("points", "100,225 130,185 160,225");
+      navDir.textContent = txt("请向前走", "Please go straight");
+      navDest.textContent = txt("目的地：洗手间", "Destination: Restroom");
+    }
 
     function setState(next) {
+      resetVoiceDemoStep();
       state = next;
-      screen.classList.remove("state-idle", "state-nav", "state-voice", "state-sos");
+      screen.classList.remove("state-idle", "state-nav", "state-washroom", "state-voice", "state-sos");
       screen.classList.add(`state-${next}`);
 
       if (next === "idle") {
+        setDefaultRoute();
         recording = false;
         screen.classList.remove("is-recording");
         document.getElementById("voiceBtn").classList.add("placeholder");
         document.getElementById("voiceBtn").disabled = false;
-        document.getElementById("voiceBtn").textContent = "语音咨询";
-        statusText.textContent = "待机中……";
-        voiceHint.textContent = "点击下方按钮开始";
-        voiceToggle.textContent = "停止识别";
-        asrResult.textContent = "识别结果将显示在这里……";
+        document.getElementById("voiceBtn").textContent = txt("语音咨询", "Voice");
+        statusText.textContent = txt("待机中……", "Standby...");
+        voiceHint.textContent = txt("点击下方按钮开始", "Tap the button below to start");
+        voiceToggle.textContent = txt("停止识别", "Stop Recognition");
+        asrResult.textContent = txt("识别结果将显示在这里……", "Recognition result will appear here...");
       } else if (next === "nav") {
+        setDefaultRoute();
         recording = false;
         screen.classList.remove("is-recording");
         document.getElementById("voiceBtn").classList.remove("placeholder");
         document.getElementById("voiceBtn").disabled = false;
-        document.getElementById("voiceBtn").textContent = "语音咨询";
-        statusText.textContent = "已识别用户：张**";
+        document.getElementById("voiceBtn").textContent = txt("语音咨询", "Voice");
+        statusText.textContent = txt("已识别用户：张**", "User identified: Zhang**");
+      } else if (next === "washroom") {
+        setWashroomRoute();
+        recording = false;
+        screen.classList.remove("is-recording");
+        document.getElementById("voiceBtn").classList.remove("placeholder");
+        document.getElementById("voiceBtn").disabled = false;
+        document.getElementById("voiceBtn").textContent = txt("语音咨询", "Voice");
+        statusText.textContent = txt("已识别用户：张**", "User identified: Zhang**");
       } else if (next === "voice") {
         recording = true;
         screen.classList.add("is-recording");
         document.getElementById("voiceBtn").classList.remove("placeholder");
         document.getElementById("voiceBtn").disabled = false;
-        document.getElementById("voiceBtn").textContent = "停止识别";
-        statusText.textContent = "已识别用户：张**";
-        voiceHint.textContent = "录音中……";
-        voiceToggle.textContent = "停止识别";
-        asrResult.textContent = "正在聆听，请说话……";
+        document.getElementById("voiceBtn").textContent = txt("停止识别", "Stop");
+        statusText.textContent = txt("已识别用户：张**", "User identified: Zhang**");
+        voiceHint.textContent = txt("录音中……", "Recording...");
+        voiceToggle.textContent = txt("停止识别", "Stop Recognition");
+        asrResult.textContent = txt("正在聆听，请说话……", "Listening, please speak...");
       } else if (next === "sos") {
         recording = false;
         screen.classList.remove("is-recording");
         document.getElementById("voiceBtn").classList.remove("placeholder");
         document.getElementById("voiceBtn").disabled = false;
-        document.getElementById("voiceBtn").textContent = "语音咨询";
-        statusText.textContent = "紧急求助中";
+        document.getElementById("voiceBtn").textContent = txt("语音咨询", "Voice");
+        statusText.textContent = txt("紧急求助中", "Emergency in progress");
       }
     }
 
     function fallbackNavigate(event) {
       const isButton = event.target.closest("button");
       if (isButton) return;
-      if (state === "idle") setState("nav");
+      if (state === "idle") {
+        setState("nav");
+      } else if (state === "voice") {
+        advanceVoiceDemo();
+      }
     }
 
     document.querySelectorAll("[data-fallback]").forEach(el => {
       el.addEventListener("click", fallbackNavigate);
+    });
+
+    document.getElementById("translateBtn").addEventListener("click", event => {
+      event.stopPropagation();
+      isEnglish = !isEnglish;
+      applyLanguage();
     });
 
     document.getElementById("resetBtn").addEventListener("click", event => {
@@ -685,27 +808,23 @@
       if (recording) {
         recording = false;
         screen.classList.remove("is-recording");
-        voiceHint.textContent = "识别中……";
-        voiceToggle.textContent = "重新录音";
-        document.getElementById("voiceBtn").textContent = "正在识别";
-        document.getElementById("voiceBtn").disabled = true;
-        asrResult.textContent = "正在识别，请稍候……";
-        window.setTimeout(() => {
-          if (state === "voice" && !recording) {
-            voiceHint.textContent = "识别完成";
-            document.getElementById("voiceBtn").textContent = "重新录音";
-            document.getElementById("voiceBtn").disabled = false;
-            asrResult.textContent = "示例结果：请向右走，目的地心电图室。";
-          }
-        }, 700);
+        voiceHint.textContent = txt("识别中……", "Recognizing...");
+        voiceToggle.textContent = txt("重新录音", "Record Again");
+        document.getElementById("voiceBtn").textContent = txt("正在识别", "Recognizing");
+        document.getElementById("voiceBtn").disabled = false;
+        asrResult.textContent = txt("正在识别，请稍候……", "Recognizing, please wait...");
+        voiceDemoStep = 1;
+      } else if (voiceDemoStep > 0) {
+        advanceVoiceDemo();
       } else {
         recording = true;
         screen.classList.add("is-recording");
-        voiceHint.textContent = "录音中……";
-        voiceToggle.textContent = "停止识别";
-        document.getElementById("voiceBtn").textContent = "停止识别";
+        voiceHint.textContent = txt("录音中……", "Recording...");
+        voiceToggle.textContent = txt("停止识别", "Stop Recognition");
+        document.getElementById("voiceBtn").textContent = txt("停止识别", "Stop");
         document.getElementById("voiceBtn").disabled = false;
-        asrResult.textContent = "正在聆听，请说话……";
+        asrResult.textContent = txt("正在聆听，请说话……", "Listening, please speak...");
+        voiceDemoStep = 0;
       }
     }
 

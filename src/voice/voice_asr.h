@@ -10,7 +10,7 @@
 // ============================================================
 #define ASR_APPID    "b13b1cbb"      // 替换为你的 AppID
 #define ASR_API_KEY  "3ad42df0af38b127755a1ad0a7c7042c"    // 替换为你的 API Key
-#define ASR_API_SEC  "MDkzNzVlY2Y4YTg0ZTBjYmU2ZDIWM2M5" // 替换为你的 API Secret
+#define ASR_API_SEC  "MDkzNzVlY2Y4YTg0ZTBjYmU2ZDIwM2M5" // 替换为你的 API Secret
 
 // 若你使用【百度 AI】短语音识别（REST API），请切换以下宏并填写参数
 // #define ASR_PROVIDER_BAIDU
@@ -66,4 +66,3 @@ void asr_set_result_callback(asr_result_cb_t callback);
  * @brief 必须在 loop() 中周期调用，驱动内部状态机
  */
 void asr_loop();
-

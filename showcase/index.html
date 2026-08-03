@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#061826">
+  <title>智环引诊｜全流程协同展示</title>
+  <meta name="description" content="智环引诊——基于云边端协同的轻交互引诊系统竞赛视频结尾动画">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="stage" id="stage" aria-label="智环引诊动态流程图">
+    <div class="ambient ambient-a"></div>
+    <div class="ambient ambient-b"></div>
+
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark"><i></i></span><span>智环引诊</span></div>
+      <div class="scene-label"><b id="sceneNo">01</b><span id="sceneTitle">云边端协同架构</span></div>
+      <div class="clock"><span id="clockText">00:00</span><i><em id="clockProgress"></em></i></div>
+    </header>
+
+    <section class="scene scene-1 active" data-scene="0" aria-label="云边端协同架构">
+      <div class="scene-heading">
+        <span class="kicker">CLOUD · EDGE · DEVICE</span>
+        <h1>云边端协同，指令与服务实时流转</h1>
+        <p>身份读取、任务计算、路径反馈，在一次轻触中完成闭环。</p>
+      </div>
+
+      <div class="architecture">
+        <div class="arch-row cloud-row">
+          <div class="layer-label"><i></i><span>云端服务<small>CLOUD SERVICE</small></span></div>
+          <div class="module cyan"><span class="ico identity"></span><b>身份映射</b><small>匿名 ID 解析</small></div>
+          <div class="module"><span class="ico tasks"></span><b>任务管理</b><small>队列动态调度</small></div>
+          <div class="module"><span class="ico route-icon"></span><b>路径计算</b><small>下一节点决策</small></div>
+        </div>
+
+        <div class="transfer transfer-up"><span class="packet p1"></span><span class="packet p2"></span><b>任务请求</b></div>
+        <div class="transfer transfer-down"><span class="packet p3"></span><span class="packet p4"></span><b>导航指令</b></div>
+
+        <div class="arch-row station-row">
+          <div class="layer-label"><i></i><span>总站平台<small>CONTROL CENTER</small></span></div>
+          <div class="dashboard">
+            <div><small>患者任务</small><b>12</b><em>进行中</em></div>
+            <div><small>设备状态</small><b>08</b><em>全部在线</em></div>
+            <div class="alert-cell"><small>异常提醒</small><b>01</b><em>SOS 待响应</em></div>
+          </div>
+        </div>
+
+        <div class="transfer transfer-edge"><span class="packet p5"></span><b>边缘响应</b></div>
+
+        <div class="arch-row device-row">
+          <div class="layer-label"><i></i><span>端侧设备<small>DEVICE LAYER</small></span></div>
+          <div class="device wristband">
+            <span class="wrist-shape"><i>NFC</i></span>
+            <div><b>纸质手环</b><small>轻触 · 身份载体</small></div>
+          </div>
+          <div class="device p4-device">
+            <span class="screen-shape"><i class="map-line"></i><em>→</em></span>
+            <div><b>ESP32-P4 智能子站</b><small>地图 · 路径 · 交互</small></div>
+          </div>
+          <div class="device s3-device">
+            <span class="sign-shape"><i>➜</i></span>
+            <div><b>ESP32-S3 轻量节点</b><small>舵机实体箭头</small></div>
+          </div>
+        </div>
+        <div class="touch-ripple"><i></i><span>NFC TOUCH</span></div>
+      </div>
+
+      <div class="flow-caption">
+        <span class="flow-index" id="flowIndex">01</span>
+        <div><b id="flowTitle">手环触碰节点</b><small id="flowDetail">轻交互触发身份读取</small></div>
+        <div class="flow-dots" id="flowDots"></div>
+      </div>
+    </section>
+
+    <section class="scene scene-2" data-scene="1" aria-label="完整就医流程">
+      <div class="scene-heading compact">
+        <span class="kicker">PATIENT JOURNEY</span>
+        <h1>一条连续服务链路，陪伴就医全流程</h1>
+      </div>
+
+      <div class="journey">
+        <div class="journey-track"><i></i><span class="journey-pulse"></span></div>
+
+        <article class="journey-card card-bind" data-phase="1">
+          <div class="card-top"><span>01</span><i class="check">✓</i></div>
+          <h2>入院绑定</h2><p>从身份建立开始</p>
+          <div class="mini-scene bind-demo">
+            <div class="mini-server"><i></i><i></i><i></i></div>
+            <span class="mini-arrow">→</span>
+            <div class="writer"><i></i><b>NFC</b></div>
+            <span class="mini-arrow">→</span>
+            <div class="mini-band"><b>ID</b></div>
+          </div>
+          <ul><li>生成脱敏身份标识</li><li>USB-NFC 写入纸质手环</li><li>患者佩戴并激活</li></ul>
+        </article>
+
+        <article class="journey-card card-guide" data-phase="2">
+          <div class="card-top"><span>02</span><i class="check">✓</i></div>
+          <h2>院内引导</h2><p>复杂区域到普通路口</p>
+          <div class="mini-scene guide-demo">
+            <div class="mini-p4"><i></i><b>→</b></div>
+            <span class="mini-signal"><i></i><i></i><i></i></span>
+            <div class="mini-sign">➜</div>
+          </div>
+          <ul><li>触碰 P4 智能子站</li><li>二维路线与方向同步显示</li><li>S3 舵机箭头完成转向</li></ul>
+        </article>
+
+        <article class="journey-card card-help" data-phase="3">
+          <div class="card-top"><span>03</span><i class="check">✓</i></div>
+          <h2>临时任务与求助</h2><p>行程随需求动态调整</p>
+          <div class="mini-scene queue-demo">
+            <div class="queue"><i>候诊</i><i class="insert">洗手间</i><i>检查</i></div>
+            <span class="sos">SOS</span>
+            <span class="alert-wave"></span>
+          </div>
+          <ul><li>新任务插入当前队列</li><li>原任务自动暂时后移</li><li>SOS 直达总站提醒</li></ul>
+        </article>
+
+        <article class="journey-card card-review" data-phase="4">
+          <div class="card-top"><span>04</span><i class="check">✓</i></div>
+          <h2>诊后信息查看</h2><p>服务记录随身可查</p>
+          <div class="mini-scene phone-demo">
+            <div class="mini-band small"><b>NFC</b></div>
+            <span class="mini-signal"><i></i><i></i><i></i></span>
+            <div class="phone"><i>H5</i><b></b><b></b><b></b></div>
+          </div>
+          <ul><li>手机轻触自动打开 H5</li><li>本次任务与路线记录</li><li>诊后提醒集中查看</li></ul>
+        </article>
+      </div>
+      <div class="journey-status"><span id="journeyStatus">正在建立匿名身份映射</span><i></i></div>
+    </section>
+
+    <section class="scene scene-3" data-scene="2" aria-label="全流程协同闭环">
+      <div class="scene-heading compact center">
+        <span class="kicker">FULL-COURSE COLLABORATION</span>
+        <h1>不止于导航，更是贯穿全程的协同服务</h1>
+      </div>
+
+      <div class="ecosystem">
+        <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
+        <div class="cap cap-nfc"><span class="cap-icon band-icon">NFC</span><div><b>NFC 纸质手环</b><small>身份绑定</small></div></div>
+        <div class="cap cap-p4"><span class="cap-icon p4-icon">↗</span><div><b>P4 智能子站</b><small>复杂区域引导</small></div></div>
+        <div class="cap cap-s3"><span class="cap-icon s3-icon">➜</span><div><b>S3 轻量节点</b><small>普通路口引导</small></div></div>
+        <div class="cap cap-cloud"><span class="cap-icon cloud-icon">⌁</span><div><b>云端 + 总站</b><small>调度与求助响应</small></div></div>
+        <div class="cap cap-h5"><span class="cap-icon h5-icon">H5</span><div><b>诊后页面</b><small>记录与提醒查看</small></div></div>
+
+        <div class="core-loop">
+          <div class="core-brand"><span class="brand-mark large"><i></i></span><b>全流程协同</b><small>CONTINUOUS CARE LOOP</small></div>
+          <div class="loop-ring"><span class="loop-dot"></span></div>
+          <div class="core-stages">
+            <span><i>01</i>入院</span><em>→</em>
+            <span><i>02</i>流转</span><em>→</em>
+            <span><i>03</i>调度</span><em>→</em>
+            <span class="danger"><i>04</i>求助</span><em>→</em>
+            <span><i>05</i>诊后</span>
+          </div>
+        </div>
+        <div class="record-return"><span>系统记录与管理</span><i>↺</i></div>
+      </div>
+    </section>
+
+    <section class="scene scene-4" data-scene="3" aria-label="未来展望">
+      <div class="scene-heading compact horizon-heading">
+        <span class="kicker">FROM NOW TO NEXT</span>
+        <h1>从主动轻触，到更自然的无感协同</h1>
+        <p>立足已实现能力，逐步连接医院业务系统与更多服务场景。</p>
+      </div>
+
+      <div class="horizon-board">
+        <div class="era-label current-era"><i></i><b>当前能力</b><small>已实现 · VERIFIED</small></div>
+        <div class="era-label future-era"><i></i><b>未来规划</b><small>规划中 · ROADMAP</small></div>
+        <div class="horizon-divider"><span>NOW</span><i></i><span>NEXT</span></div>
+
+        <div class="horizon-path">
+          <i class="path-solid"></i><i class="path-dashed"></i><span class="horizon-light"></span>
+          <b class="path-note note-touch">主动触碰</b><b class="path-note note-passive">被动感知</b>
+        </div>
+
+        <div class="current-cluster">
+          <article class="capability now-band">
+            <span class="cap-visual band-device"><i>NFC</i></span>
+            <div><b>纸质手环</b><small>临时身份载体</small></div>
+          </article>
+          <article class="capability now-p4">
+            <span class="cap-visual kiosk-device"><i></i><em>→</em></span>
+            <div><b>P4 智能子站</b><small>地图与语音引导</small></div>
+          </article>
+          <article class="capability now-s3">
+            <span class="cap-visual servo-device"><i>➜</i><em></em></span>
+            <div><b>S3 舵机箭头</b><small>实体方向执行</small></div>
+          </article>
+          <article class="capability now-station">
+            <span class="cap-visual console-device"><i></i><i></i><i></i></span>
+            <div><b>总站管理</b><small>任务与设备状态</small></div>
+          </article>
+        </div>
+
+        <div class="future-cluster">
+          <article class="future-cap future-rfid">
+            <span class="future-badge">规划中</span>
+            <div class="door-frame"><i class="rfid-node left"></i><i class="rfid-node right"></i><span class="passive-wave"></span></div>
+            <div><b>RFID 感知节点</b><small>门口与走廊被动感知</small></div>
+          </article>
+          <article class="future-cap future-person">
+            <span class="future-badge">规划中</span>
+            <div class="walk-person"><i class="head"></i><i class="body"></i><i class="leg-a"></i><i class="leg-b"></i></div>
+            <div><b>自然经过</b><small>减少主动操作负担</small></div>
+          </article>
+          <article class="future-cap future-systems">
+            <span class="future-badge">规划中</span>
+            <div class="system-net"><i class="his">HIS</i><i class="desk-net">台</i><i class="cloud-net">☁</i><span></span></div>
+            <div><b>医院系统协同</b><small>业务、导诊与云端连接</small></div>
+          </article>
+          <article class="future-cap future-scenes">
+            <span class="future-badge">规划中</span>
+            <div class="scene-grid"><i>老</i><i>陪</i><i>儿</i><i>诊</i></div>
+            <div><b>更多服务场景</b><small>覆盖不同患者与区域</small></div>
+          </article>
+        </div>
+
+        <div class="horizon-summary">
+          <span class="brand-mark large"><i></i></span>
+          <div><b>可信演进，持续陪伴</b><small>以现有云边端协同为基础，向更自然、更连续的引诊体验拓展</small></div>
+        </div>
+      </div>
+    </section>
+
+    <button class="replay" id="replay" type="button" aria-label="重新播放动画"><span>↻</span> 重新播放</button>
+    <div class="scene-dots" aria-hidden="true"><i class="active"></i><i></i><i></i><i></i></div>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

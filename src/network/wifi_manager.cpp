@@ -8,48 +8,46 @@
 static Preferences _prefs;
 static bool _sta_connected = false;
 static unsigned long _last_check_ms = 0;
+static String _wifi_ssid;
+static String _wifi_password;
 
-static void _save_fixed_credentials() {
+static bool _load_credentials() {
     _prefs.begin("wifi", false);
-    String old_ssid = _prefs.getString("ssid", "");
-    String old_pass = _prefs.getString("pass", "");
-    if (old_ssid != WIFI_STA_SSID || old_pass != WIFI_STA_PASSWORD) {
-        _prefs.clear();
-        _prefs.putString("ssid", WIFI_STA_SSID);
-        _prefs.putString("pass", WIFI_STA_PASSWORD);
-        Serial.printf("[WiFi] Fixed credentials saved: SSID=%s\n", WIFI_STA_SSID);
-    } else {
-        Serial.printf("[WiFi] Fixed credentials already saved: SSID=%s\n", WIFI_STA_SSID);
+    _wifi_ssid = _prefs.getString("ssid", "");
+    _wifi_password = _prefs.getString("pass", "");
+
+    String bootstrap_ssid = WIFI_STA_SSID;
+    if (!bootstrap_ssid.isEmpty()) {
+        _wifi_ssid = bootstrap_ssid;
+        _wifi_password = WIFI_STA_PASSWORD;
+        _prefs.putString("ssid", _wifi_ssid);
+        _prefs.putString("pass", _wifi_password);
     }
     _prefs.end();
-}
 
-static bool _connect_sta() {
-    WiFi.persistent(false);
-    WiFi.mode(WIFI_STA);
-    WiFi.setAutoReconnect(true);
-    WiFi.begin(WIFI_STA_SSID, WIFI_STA_PASSWORD);
-    Serial.printf("[WiFi] Connecting to fixed 2.4 GHz hotspot: %s ", WIFI_STA_SSID);
-
-    unsigned long start = millis();
-    while (WiFi.status() != WL_CONNECTED) {
-        if (millis() - start >= WIFI_CONNECT_TIMEOUT_MS) {
-            Serial.printf("\n[WiFi] Connect timeout, status=%d. Credentials kept; retry later.\n",
-                          (int)WiFi.status());
-            return false;
-        }
-        delay(250);
-        Serial.print('.');
+    if (_wifi_ssid.isEmpty()) {
+        Serial.println("[WiFi] No saved or bootstrap credentials.");
+        return false;
     }
-
-    Serial.printf("\n[WiFi] Connected. SSID=%s IP=%s RSSI=%d dBm\n",
-                  WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(), WiFi.RSSI());
+    Serial.printf("[WiFi] Credentials loaded: SSID=%s\n", _wifi_ssid.c_str());
     return true;
 }
 
+static void _start_sta_connect() {
+    if (_wifi_ssid.isEmpty()) return;
+    WiFi.persistent(false);
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(_wifi_ssid.c_str(), _wifi_password.c_str());
+    _last_check_ms = millis();
+    Serial.printf("[WiFi] Connecting in background to 2.4 GHz network: %s\n",
+                  _wifi_ssid.c_str());
+}
+
 bool wifi_manager_begin() {
-    _save_fixed_credentials();
-    _sta_connected = _connect_sta();
+    if (!_load_credentials()) return false;
+    _start_sta_connect();
+    _sta_connected = WiFi.status() == WL_CONNECTED;
     return _sta_connected;
 }
 
@@ -66,13 +64,12 @@ void wifi_manager_loop() {
     }
 
     _sta_connected = false;
+    if (_wifi_ssid.isEmpty()) return;
     if (now - _last_check_ms < WIFI_RECONNECT_INTERVAL_MS) return;
-    _last_check_ms = now;
-
-    Serial.printf("[WiFi] Disconnected, status=%d; retrying saved hotspot %s...\n",
-                  (int)WiFi.status(), WIFI_STA_SSID);
+    Serial.printf("[WiFi] Disconnected, status=%d; scheduling retry for %s.\n",
+                  (int)WiFi.status(), _wifi_ssid.c_str());
     WiFi.disconnect(false, false);
-    _connect_sta();
+    _start_sta_connect();
 }
 
 bool wifi_manager_is_connected() {
@@ -84,7 +81,12 @@ String wifi_manager_local_ip() {
 }
 
 void wifi_manager_clear_credentials() {
-    // This build intentionally keeps only the fixed hotspot credentials.
-    _save_fixed_credentials();
-    Serial.println("[WiFi] Clear ignored: fixed credentials remain active.");
+    Preferences prefs;
+    prefs.begin("wifi", false);
+    prefs.clear();
+    prefs.end();
+    _wifi_ssid = "";
+    _wifi_password = "";
+    WiFi.disconnect(true, true);
+    Serial.println("[WiFi] Saved credentials cleared.");
 }

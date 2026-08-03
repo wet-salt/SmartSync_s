@@ -5,7 +5,7 @@
 
 #include "voice_asr.h"
 #include "wifi_manager.h"
-#include <ESP_I2S.h>
+#include "audio/audio_player.h"
 #include <WiFiClientSecure.h>
 #include <ArduinoJson.h>
 #include <mbedtls/md.h>
@@ -17,10 +17,16 @@ static bool             _is_recording   = false;
 static int16_t*         _pcm_buf        = nullptr;
 static size_t           _pcm_samples    = 0;
 static asr_result_cb_t  _result_cb      = nullptr;
+static asr_partial_cb_t _partial_cb     = nullptr;
 static bool             _need_recognize = false;
 static uint32_t         _last_read_log_ms = 0;
-
-static I2SClass _mic_i2s;
+static WiFiClientSecure _stream_client;
+static bool             _stream_connect_pending = false;
+static bool             _stream_ready = false;
+static bool             _stream_first_frame = true;
+static bool             _stream_failed = false;
+static String           _stream_result;
+static uint32_t         _stream_final_wait_start = 0;
 
 static void log_pcm_stats() {
     if (!_pcm_buf || _pcm_samples == 0) {
@@ -362,26 +368,82 @@ bool asr_init() {
     }
     memset(_pcm_buf, 0, ASR_BUF_SIZE);
 
-    _mic_i2s.setTimeout(50);
-    _mic_i2s.setPinsPdmRx(ASR_MIC_CLK, ASR_MIC_DATA);
-
-    if (!_mic_i2s.begin(I2S_MODE_PDM_RX,
-                        ASR_SAMPLE_RATE,
-                        I2S_DATA_BIT_WIDTH_16BIT,
-                        I2S_SLOT_MODE_MONO)) {
-        Serial.printf("[ASR] PDM RX begin failed, lastError=%d\n", _mic_i2s.lastError());
+    if (!audio_player_is_ready()) {
+        Serial.println("[ASR] ES8311 full-duplex audio bus is not ready.");
         free(_pcm_buf);
         _pcm_buf = nullptr;
         return false;
     }
 
-    Serial.printf("[ASR] PDM RX initialized. CLK=%d DATA=%d rate=%d\n",
-                  ASR_MIC_CLK, ASR_MIC_DATA, ASR_SAMPLE_RATE);
+    Serial.printf("[ASR] ES8311 microphone initialized. DIN=11 rate=%d left-slot mono\n",
+                  ASR_SAMPLE_RATE);
     return true;
 }
 
 void asr_set_result_callback(asr_result_cb_t callback) {
     _result_cb = callback;
+}
+
+void asr_set_partial_result_callback(asr_partial_cb_t callback) {
+    _partial_cb = callback;
+}
+
+static bool start_iat_stream() {
+    if (!wifi_manager_is_connected()) {
+        Serial.println("[ASR] Cannot start stream: Wi-Fi is not connected.");
+        return false;
+    }
+
+    sync_time_if_needed();
+    const char* host = "iat-api.xfyun.cn";
+    const char* api_path = "/v2/iat";
+    String ws_path = make_websocket_path(host, api_path, rfc1123_date());
+
+    _stream_client.stop();
+    _stream_client.setInsecure();
+    _stream_client.setTimeout(8000);
+    Serial.println("[ASR] Opening streaming iFlytek WebSocket...");
+    if (!_stream_client.connect(host, 443) ||
+        !websocket_handshake(_stream_client, host, ws_path)) {
+        Serial.println("[ASR] Streaming WebSocket connection failed.");
+        _stream_client.stop();
+        return false;
+    }
+
+    _stream_ready = true;
+    _stream_first_frame = true;
+    _stream_failed = false;
+    _stream_result = "";
+    Serial.println("[ASR] Streaming upload ready; recording begins now.");
+    return true;
+}
+
+static bool drain_stream_responses(uint32_t timeout_ms, bool& got_final) {
+    uint32_t started = millis();
+    bool handled = false;
+    do {
+        if (!_stream_client.available()) {
+            if (handled || timeout_ms == 0) break;
+            delay(2);
+            continue;
+        }
+        String response;
+        if (!websocket_read_text(_stream_client, response, 1000) || response.isEmpty()) {
+            break;
+        }
+        handled = true;
+        bool final_status = false;
+        const size_t before = _stream_result.length();
+        if (!process_iat_response(response, _stream_result, final_status)) return false;
+        if (_partial_cb && _stream_result.length() != before) {
+            _partial_cb(_stream_result);
+        }
+        if (final_status) {
+            got_final = true;
+            break;
+        }
+    } while (millis() - started < timeout_ms);
+    return true;
 }
 
 void asr_start_recording() {
@@ -391,17 +453,34 @@ void asr_start_recording() {
     _last_read_log_ms = millis();
     _is_recording   = true;
     _need_recognize = false;
-    Serial.println("[ASR] Recording started.");
+    _stream_connect_pending = true;
+    _stream_ready = false;
+    _stream_failed = false;
+    _stream_result = "";
+    Serial.println("[ASR] Streaming recording requested.");
 }
 
 void asr_stop_and_recognize() {
     if (!_is_recording) return;
     _is_recording   = false;
-    _need_recognize = true;
+    _stream_connect_pending = false;
+    _need_recognize = _stream_ready && !_stream_failed;
     Serial.printf("[ASR] Recording stopped: %u samples, %.2f sec.\n",
                   (unsigned)_pcm_samples,
                   (float)_pcm_samples / ASR_SAMPLE_RATE);
     log_pcm_stats();
+
+    if (_need_recognize) {
+        String final_frame = make_iat_frame(2, nullptr, 0);
+        if (!websocket_send_text(_stream_client, final_frame)) {
+            Serial.println("[ASR] Failed to send final streaming frame.");
+            _stream_failed = true;
+        }
+        _stream_final_wait_start = millis();
+    } else {
+        _stream_client.stop();
+        if (_result_cb) _result_cb("");
+    }
 }
 
 bool asr_is_recording() {
@@ -510,20 +589,48 @@ static void _do_recognize() {
 
 void asr_loop() {
     if (_is_recording) {
+        if (_stream_connect_pending) {
+            _stream_connect_pending = false;
+            if (!start_iat_stream()) {
+                _stream_failed = true;
+                _is_recording = false;
+                if (_result_cb) _result_cb("");
+                return;
+            }
+        }
+
         size_t max_samples = ASR_BUF_SIZE / sizeof(int16_t);
         if (_pcm_samples < max_samples) {
             size_t to_read = min((size_t)512, max_samples - _pcm_samples);
-            size_t bytes_read = _mic_i2s.readBytes((char *)(_pcm_buf + _pcm_samples),
-                                                   to_read * sizeof(int16_t));
-            _pcm_samples += bytes_read / sizeof(int16_t);
+            size_t sample_offset = _pcm_samples;
+            size_t samples_read = audio_player_read_microphone(
+                _pcm_buf + _pcm_samples, to_read);
+            _pcm_samples += samples_read;
+
+            if (samples_read && _stream_ready && !_stream_failed) {
+                const int status = _stream_first_frame ? 0 : 1;
+                String frame = make_iat_frame(
+                    status,
+                    reinterpret_cast<const uint8_t*>(_pcm_buf + sample_offset),
+                    samples_read * sizeof(int16_t));
+                if (!websocket_send_text(_stream_client, frame)) {
+                    Serial.println("[ASR] Streaming audio frame send failed.");
+                    _stream_failed = true;
+                } else {
+                    _stream_first_frame = false;
+                    bool got_final = false;
+                    if (!drain_stream_responses(0, got_final)) {
+                        _stream_failed = true;
+                    }
+                }
+            }
 
             uint32_t now = millis();
             if (now - _last_read_log_ms >= 1000) {
                 _last_read_log_ms = now;
-                Serial.printf("[ASR] PDM read bytes=%u total_samples=%u lastError=%d\n",
-                              (unsigned)bytes_read,
-                              (unsigned)_pcm_samples,
-                              _mic_i2s.lastError());
+                Serial.printf("[ASR] ES8311 read samples=%u total_samples=%u\n",
+                              (unsigned)samples_read,
+                              (unsigned)_pcm_samples);
             }
         } else {
             Serial.println("[ASR] Max record duration reached; stopping.");
@@ -533,8 +640,21 @@ void asr_loop() {
     }
 
     if (_need_recognize) {
-        _need_recognize = false;
-        _do_recognize();
+        bool got_final = false;
+        bool ok = !_stream_failed && drain_stream_responses(0, got_final);
+        if (got_final || !ok || millis() - _stream_final_wait_start > 5000) {
+            _need_recognize = false;
+            _stream_client.stop();
+            _stream_ready = false;
+            _stream_result.trim();
+            if (!got_final || !ok) {
+                Serial.println("[ASR] Streaming recognition did not return a final result.");
+                if (_result_cb) _result_cb("");
+            } else {
+                Serial.printf("[ASR] Recognition result: %s\n", _stream_result.c_str());
+                if (_result_cb) _result_cb(_stream_result);
+            }
+        }
     }
 }
 

@@ -2,26 +2,31 @@
 
 #include <Arduino.h>
 
+#if __has_include("private_config.h")
+#include "private_config.h"
+#endif
+
 // ============================================================
 //  【用户配置区】在此填写语音识别服务商的 AppID/Key
 //  本模块默认使用【讯飞开放平台】语音听写（HTTP方式）
 //  注册地址：https://www.xfyun.cn/
 //  申请"语音听写（流式版）"服务后可在控制台获得以下三个参数
 // ============================================================
-#define ASR_APPID    "b13b1cbb"      // 替换为你的 AppID
-#define ASR_API_KEY  "3ad42df0af38b127755a1ad0a7c7042c"    // 替换为你的 API Key
-#define ASR_API_SEC  "MDkzNzVlY2Y4YTg0ZTBjYmU2ZDIwM2M5" // 替换为你的 API Secret
+#ifndef ASR_APPID
+#define ASR_APPID ""
+#endif
+#ifndef ASR_API_KEY
+#define ASR_API_KEY ""
+#endif
+#ifndef ASR_API_SEC
+#define ASR_API_SEC ""
+#endif
 
 // 若你使用【百度 AI】短语音识别（REST API），请切换以下宏并填写参数
 // #define ASR_PROVIDER_BAIDU
 // #define BAIDU_APP_ID    "xxx"
 // #define BAIDU_API_KEY   "xxx"
 // #define BAIDU_SECRET    "xxx"
-
-// PDM/I2S 麦克风引脚（ESP32-P4 Function EV Board 板载麦克风）
-// 若你的板子引脚不同，在此修改
-#define ASR_MIC_CLK   38   // PDM 时钟引脚（PDMCLK）
-#define ASR_MIC_DATA  39   // PDM 数据引脚（PDMDATA）
 
 // 录音采样率（讯飞要求 16000Hz）
 #define ASR_SAMPLE_RATE 16000
@@ -61,6 +66,11 @@ bool asr_is_recording();
  */
 typedef void (*asr_result_cb_t)(const String& text);
 void asr_set_result_callback(asr_result_cb_t callback);
+
+// Streaming interim text callback. Interim text is display-only and must not
+// trigger navigation until the final result callback fires.
+typedef void (*asr_partial_cb_t)(const String& text);
+void asr_set_partial_result_callback(asr_partial_cb_t callback);
 
 /**
  * @brief 必须在 loop() 中周期调用，驱动内部状态机

@@ -240,12 +240,11 @@ esp_err_t esp_lcd_touch_new_i2c_gsl3680(esp_lcd_panel_io_handle_t io, const esp_
         ESP_GOTO_ON_ERROR(ret, err, TAG, "GSL3680 reset failed");
     }
 
-    /* Read status and config info */
+    /* Load and verify controller firmware. Reading the page register before
+       firmware is loaded produces expected I2C errors on cold boot. */
     ESP_LOGI(TAG,"init gls3680");
-    touch_gsl3680_read_cfg(esp_lcd_touch_gsl3680);
     esp_lcd_touch_gsl3680_init(esp_lcd_touch_gsl3680);
     ret = esp_lcd_touch_gsl3680_read_ram_fw(esp_lcd_touch_gsl3680);
-    // touch_gsl3680_read_cfg(esp_lcd_touch_gsl3680);
 
     /* Prepare pin for touch interrupt */
     if (esp_lcd_touch_gsl3680->config.int_gpio_num != GPIO_NUM_NC) {

@@ -1,0 +1,5 @@
+{
+  "scripts": {
+    "preview": "powershell -ExecutionPolicy Bypass -File tools/preview.ps1"
+  }
+}

@@ -8,6 +8,8 @@
         {
             "name": "PlatformIO",
             "includePath": [
+                "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/WebServer/src",
+                "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/Hash/src",
                 "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/Preferences/src",
                 "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/WiFi/src",
                 "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/ESP_HostedOTA/src",
@@ -366,7 +368,6 @@
                 "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/FFat/src",
                 "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/HTTPUpdate/src",
                 "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/HTTPUpdateServer/src",
-                "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/Hash/src",
                 "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/Insights/src",
                 "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/Matter/src",
                 "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/NetBIOS/src",
@@ -379,7 +380,6 @@
                 "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/Ticker/src",
                 "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/USB/src",
                 "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/Update/src",
-                "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/WebServer/src",
                 "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/WiFiProv/src",
                 "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/Wire/src",
                 "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/Zigbee/src",
@@ -388,6 +388,8 @@
             "browse": {
                 "limitSymbolsToIncludedHeaders": true,
                 "path": [
+                    "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/WebServer/src",
+                    "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/Hash/src",
                     "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/Preferences/src",
                     "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/WiFi/src",
                     "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/ESP_HostedOTA/src",
@@ -746,7 +748,6 @@
                     "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/FFat/src",
                     "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/HTTPUpdate/src",
                     "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/HTTPUpdateServer/src",
-                    "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/Hash/src",
                     "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/Insights/src",
                     "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/Matter/src",
                     "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/NetBIOS/src",
@@ -759,7 +760,6 @@
                     "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/Ticker/src",
                     "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/USB/src",
                     "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/Update/src",
-                    "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/WebServer/src",
                     "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/WiFiProv/src",
                     "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/Wire/src",
                     "C:/Users/fusha/.platformio/packages/framework-arduinoespressif32/libraries/Zigbee/src",

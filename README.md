@@ -1,5 +1,11 @@
 # SmartSync 智环引诊终端
 
+> 虚拟身份演示的工作方式、局限和正式上线迁移方案见
+> [`docs/virtual-identity-navigation.md`](docs/virtual-identity-navigation.md)。
+>
+> ESP32-S3 小子站的后端、配网、RC522、舵机与罗盘迁移规范见
+> [`docs/small-substation-development-guide.md`](docs/small-substation-development-guide.md)。
+
 SmartSync 是一个基于 ESP32-P4 的智能导诊终端项目，用于医院或体检中心场景下的刷卡识别、路线引导、语音咨询和紧急求助。
 
 项目包含两部分：
@@ -29,7 +35,7 @@ SmartSync 是一个基于 ESP32-P4 的智能导诊终端项目，用于医院或
 - MIPI-DSI 屏幕
 - GSL3680 触摸
 - RC522 NFC 读卡器
-- PDM/I2S 麦克风
+- ES8311/ES7210 标准 I2S 音频输入输出
 
 主要引脚配置：
 
@@ -40,8 +46,12 @@ SmartSync 是一个基于 ESP32-P4 的智能导诊终端项目，用于医院或
 | RC522 SCK | GPIO 32 |
 | RC522 MOSI | GPIO 33 |
 | RC522 MISO | GPIO 34 |
-| 麦克风 CLK | GPIO 38 |
-| 麦克风 DATA | GPIO 39 |
+| 音频 MCLK | GPIO 13 |
+| 音频 BCLK/SCLK | GPIO 12 |
+| 音频 LRCK/WS | GPIO 10 |
+| 扬声器数据 DOUT（ES8311 DSDIN） | GPIO 9 |
+| 麦克风数据 DIN（ASDOUT/ES7210 SDOUT） | GPIO 11 |
+| 功放 PA_CTRL | GPIO 20 |
 
 具体配置文件：
 
@@ -159,13 +169,28 @@ http://127.0.0.1:4173/
 
 手机连接该热点后访问配网页，填写目标 Wi-Fi 信息即可。
 
+开发/出厂固件也可在本机私密配置中预置 Wi-Fi。首次配置时复制：
+
+```text
+src/config/smartsync_secrets.example.h
+```
+
+为：
+
+```text
+src/config/smartsync_secrets.h
+```
+
+后填写 Wi-Fi、后端终端和讯飞凭据。`smartsync_secrets.h` 已被 Git 忽略，不应提交。
+
 ## NFC 说明
 
 项目使用 RC522 读卡器。当前逻辑：
 
 - 成功检测卡片后回调到 UI
-- 显示默认导航目的地：心电图室
-- 支持点击空白区域模拟 NFC，方便 NFC 模块不稳定时演示流程
+- 虚拟患者模式下，每次真实刷卡会随机分配本地用户和导航目的地，不要求后端已绑定该 UID
+- 医院正式上线后，在 `src/network/backend_client.h` 中将 `SMARTSYNC_ENABLE_VIRTUAL_PATIENTS` 改为 `0`
+- 屏幕点击模拟 NFC 在板端正式构建中默认关闭
 
 如果读卡不稳定，请优先检查：
 
@@ -176,18 +201,18 @@ http://127.0.0.1:4173/
 
 ## 语音识别配置
 
-语音识别配置在：
+语音识别私密配置在：
 
 ```text
-src/voice/voice_asr.h
+src/config/smartsync_secrets.h
 ```
 
 需要填写讯飞开放平台参数：
 
 ```cpp
-#define ASR_APPID    "your_xfyun_appid"
-#define ASR_API_KEY  "your_xfyun_api_key"
-#define ASR_API_SEC  "your_xfyun_api_secret"
+#define SMARTSYNC_ASR_APPID       "your_xfyun_appid"
+#define SMARTSYNC_ASR_API_KEY     "your_xfyun_api_key"
+#define SMARTSYNC_ASR_API_SECRET  "your_xfyun_api_secret"
 ```
 
 申请服务时选择讯飞开放平台的语音听写相关能力，并在控制台获取 AppID、APIKey、APISecret。

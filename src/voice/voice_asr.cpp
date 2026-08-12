@@ -1,26 +1,53 @@
 ﻿/**
  * @file voice_asr.cpp
- * @brief ASR module for ESP32-P4: PDM/I2S recording + iFlytek IAT WebSocket upload.
+ * @brief ASR module for ESP32-P4: ES8311 standard-I2S recording + iFlytek IAT upload.
  */
 
 #include "voice_asr.h"
 #include "wifi_manager.h"
-#include <ESP_I2S.h>
+#include "audio_player.h"
 #include <WiFiClientSecure.h>
 #include <ArduinoJson.h>
 #include <mbedtls/md.h>
 #include <mbedtls/base64.h>
+#include <esp_heap_caps.h>
 #include <time.h>
 #include <math.h>
 
-static bool             _is_recording   = false;
+static volatile bool    _is_recording   = false;
 static int16_t*         _pcm_buf        = nullptr;
 static size_t           _pcm_samples    = 0;
 static asr_result_cb_t  _result_cb      = nullptr;
 static bool             _need_recognize = false;
+static volatile bool    _recognize_task_running = false;
+static volatile bool    _tts_task_running = false;
+static char*            _tts_pending_prompt = nullptr;
+static portMUX_TYPE     _tts_state_lock = portMUX_INITIALIZER_UNLOCKED;
 static uint32_t         _last_read_log_ms = 0;
 
-static I2SClass _mic_i2s;
+// GlobalSign Root CA - R3, issuer of the current iat-api.xfyun.cn chain.
+// Valid until 2029-03-18. Replace it before expiry or if iFlytek changes CA.
+static const char XFYUN_ROOT_CA[] PROGMEM = R"PEM(-----BEGIN CERTIFICATE-----
+MIIDXzCCAkegAwIBAgILBAAAAAABIVhTCKIwDQYJKoZIhvcNAQELBQAwTDEgMB4G
+A1UECxMXR2xvYmFsU2lnbiBSb290IENBIC0gUjMxEzARBgNVBAoTCkdsb2JhbFNp
+Z24xEzARBgNVBAMTCkdsb2JhbFNpZ24wHhcNMDkwMzE4MTAwMDAwWhcNMjkwMzE4
+MTAwMDAwWjBMMSAwHgYDVQQLExdHbG9iYWxTaWduIFJvb3QgQ0EgLSBSMzETMBEG
+A1UEChMKR2xvYmFsU2lnbjETMBEGA1UEAxMKR2xvYmFsU2lnbjCCASIwDQYJKoZI
+hvcNAQEBBQADggEPADCCAQoCggEBAMwldpB5BngiFvXAg7aEyiie/QV2EcWtiHL8
+RgJDx7KKnQRfJMsuS+FggkbhUqsMgUdwbN1k0ev1LKMPgj0MK66X17YUhhB5uzsT
+gHeMCOFJ0mpiLx9e+pZo34knlTifBtc+ycsmWQ1z3rDI6SYOgxXG71uL0gRgykmm
+KPZpO/bLyCiR5Z2KYVc3rHQU3HTgOu5yLy6c+9C7v/U9AOEGM+iCK65TpjoWc4zd
+QQ4gOsC0p6Hpsk+QLjJg6VfLuQSSaGjlOCZgdbKfd/+RFO+uIEn8rUAVSNECMWEZ
+XriX7613t2Saer9fwRPvm2L7DWzgVGkWqQPabumDk3F2xmmFghcCAwEAAaNCMEAw
+DgYDVR0PAQH/BAQDAgEGMA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFI/wS3+o
+LkUkrk1Q+mOai97i3Ru8MA0GCSqGSIb3DQEBCwUAA4IBAQBLQNvAUKr+yAzv95ZU
+RUm7lgAJQayzE4aGKAczymvmdLm6AC2upArT9fHxD4q/c2dKg8dEe3jgr25sbwMp
+jjM5RcOO5LlXbKr8EpbsU8Yt5CRsuZRj+9xTaGdWPoO4zzUhw8lo/s7awlOqzJCK
+6fBdRoyV3XpYKBovHd7NADdBj+1EbddTKJd+82cEHhXXipa0095MJ6RMG3NzdvQX
+mcIfeg7jLQitChws/zyrVQ4PkX4268NXSb7hLi18YIvDQVETI53O9zJrlAGomecs
+Mx86OyXShkDOOyyGeMlhLxS67ttVb9+E7gUJTb0o2HLO02JQZR7rkpeDMdmztcpH
+WD9f
+-----END CERTIFICATE-----)PEM";
 
 static void log_pcm_stats() {
     if (!_pcm_buf || _pcm_samples == 0) {
@@ -278,6 +305,21 @@ static bool websocket_read_text(WiFiClientSecure& client, String& out, uint32_t 
     return opcode == 0x1 || opcode == 0x0;
 }
 
+static bool connect_xfyun(WiFiClientSecure& client, const char* host,
+                          uint16_t port, const char* tag) {
+    // ESP-Hosted 网络偶尔会在刚恢复联网时返回临时 DNS 错误。短暂重试，
+    // 但每次都重新确认 STA 状态，避免在断网时长时间卡住。
+    for (uint8_t attempt = 1; attempt <= 3; ++attempt) {
+        if (!wifi_manager_is_connected()) return false;
+        if (client.connect(host, port)) return true;
+        Serial.printf("[%s] connect attempt %u/3 failed; retrying DNS/TLS...\n",
+                      tag, attempt);
+        client.stop();
+        delay(500U * attempt);
+    }
+    return false;
+}
+
 static bool websocket_handshake(WiFiClientSecure& client, const char* host, const String& path) {
     uint8_t random_key[16];
     for (uint8_t& b : random_key) b = esp_random() & 0xFF;
@@ -362,21 +404,15 @@ bool asr_init() {
     }
     memset(_pcm_buf, 0, ASR_BUF_SIZE);
 
-    _mic_i2s.setTimeout(50);
-    _mic_i2s.setPinsPdmRx(ASR_MIC_CLK, ASR_MIC_DATA);
-
-    if (!_mic_i2s.begin(I2S_MODE_PDM_RX,
-                        ASR_SAMPLE_RATE,
-                        I2S_DATA_BIT_WIDTH_16BIT,
-                        I2S_SLOT_MODE_MONO)) {
-        Serial.printf("[ASR] PDM RX begin failed, lastError=%d\n", _mic_i2s.lastError());
+    if (!audio_player_init() || !audio_player_microphone_is_ready()) {
+        Serial.println("[ASR] ES8311 analogue microphone path is not ready.");
         free(_pcm_buf);
         _pcm_buf = nullptr;
         return false;
     }
 
-    Serial.printf("[ASR] PDM RX initialized. CLK=%d DATA=%d rate=%d\n",
-                  ASR_MIC_CLK, ASR_MIC_DATA, ASR_SAMPLE_RATE);
+    Serial.printf("[ASR] ES8311 microphone ready. DIN=11 rate=%d\n",
+                  ASR_SAMPLE_RATE);
     return true;
 }
 
@@ -385,7 +421,7 @@ void asr_set_result_callback(asr_result_cb_t callback) {
 }
 
 void asr_start_recording() {
-    if (_is_recording || !_pcm_buf) return;
+    if (_is_recording || _recognize_task_running || !_pcm_buf) return;
     _pcm_samples = 0;
     memset(_pcm_buf, 0, ASR_BUF_SIZE);
     _last_read_log_ms = millis();
@@ -398,10 +434,11 @@ void asr_stop_and_recognize() {
     if (!_is_recording) return;
     _is_recording   = false;
     _need_recognize = true;
+    // 立刻终止采集状态；I2S 外设保持初始化是为了下次录音无需重新建驱动，
+    // 但从此处开始不再读取或写入录音缓冲区。
     Serial.printf("[ASR] Recording stopped: %u samples, %.2f sec.\n",
                   (unsigned)_pcm_samples,
                   (float)_pcm_samples / ASR_SAMPLE_RATE);
-    log_pcm_stats();
 }
 
 bool asr_is_recording() {
@@ -409,6 +446,10 @@ bool asr_is_recording() {
 }
 
 static void _do_recognize() {
+    const uint32_t total_started_ms = millis();
+    // 统计整段录音可能遍历十几万个采样点，放到后台识别任务中，
+    // 避免用户松开录音按钮时阻塞 LVGL 事件线程。
+    log_pcm_stats();
     if (!wifi_manager_is_connected()) {
         Serial.println("[ASR] Wi-Fi is not connected.");
         if (_result_cb) _result_cb("");
@@ -429,11 +470,12 @@ static void _do_recognize() {
     String ws_path = make_websocket_path(host, api_path, date);
 
     WiFiClientSecure client;
-    client.setInsecure();
+    client.setCACert(XFYUN_ROOT_CA);
     client.setTimeout(8000);
 
     Serial.printf("[ASR] Connecting to iFlytek IAT WebSocket, samples=%u.\n", (unsigned)_pcm_samples);
-    if (!client.connect(host, 443)) {
+    const uint32_t connect_started_ms = millis();
+    if (!connect_xfyun(client, host, 443, "ASR")) {
         Serial.println("[ASR] TLS connect failed.");
         if (_result_cb) _result_cb("");
         return;
@@ -445,6 +487,8 @@ static void _do_recognize() {
         if (_result_cb) _result_cb("");
         return;
     }
+    Serial.printf("[ASR] DNS/TLS/WebSocket ready in %u ms.\n",
+                  (unsigned)(millis() - connect_started_ms));
 
     const size_t pcm_bytes = _pcm_samples * sizeof(int16_t);
     const uint8_t* pcm = (const uint8_t*)_pcm_buf;
@@ -477,7 +521,9 @@ static void _do_recognize() {
             }
         }
 
-        delay(40);
+        // 已录制 PCM 无需严格按实时速度回放；20ms 间隔仍保持平滑流式
+        // 发送，同时将上传等待从约 1.0x 录音时长缩短到约 0.5x。
+        delay(20);
     }
 
     if (ok && pcm_bytes <= frame_bytes) {
@@ -504,8 +550,16 @@ static void _do_recognize() {
     }
 
     result_text.trim();
-    Serial.printf("[ASR] Recognition result: %s\n", result_text.c_str());
+    Serial.printf("[ASR] Recognition result: %s (total %u ms)\n",
+                  result_text.c_str(),
+                  (unsigned)(millis() - total_started_ms));
     if (_result_cb) _result_cb(result_text);
+}
+
+static void recognize_task(void*) {
+    _do_recognize();
+    _recognize_task_running = false;
+    vTaskDelete(nullptr);
 }
 
 void asr_loop() {
@@ -513,17 +567,15 @@ void asr_loop() {
         size_t max_samples = ASR_BUF_SIZE / sizeof(int16_t);
         if (_pcm_samples < max_samples) {
             size_t to_read = min((size_t)512, max_samples - _pcm_samples);
-            size_t bytes_read = _mic_i2s.readBytes((char *)(_pcm_buf + _pcm_samples),
-                                                   to_read * sizeof(int16_t));
-            _pcm_samples += bytes_read / sizeof(int16_t);
+            size_t samples_read = audio_player_read_microphone(
+                _pcm_buf + _pcm_samples, to_read);
+            _pcm_samples += samples_read;
 
             uint32_t now = millis();
             if (now - _last_read_log_ms >= 1000) {
                 _last_read_log_ms = now;
-                Serial.printf("[ASR] PDM read bytes=%u total_samples=%u lastError=%d\n",
-                              (unsigned)bytes_read,
-                              (unsigned)_pcm_samples,
-                              _mic_i2s.lastError());
+                Serial.printf("[ASR] I2S mic samples=%u total_samples=%u\n",
+                              (unsigned)samples_read, (unsigned)_pcm_samples);
             }
         } else {
             Serial.println("[ASR] Max record duration reached; stopping.");
@@ -534,13 +586,180 @@ void asr_loop() {
 
     if (_need_recognize) {
         _need_recognize = false;
-        _do_recognize();
+        _recognize_task_running = true;
+        BaseType_t created = xTaskCreate(recognize_task, "asr_net", 20480,
+                                         nullptr, 3, nullptr);
+        if (created != pdPASS) {
+            _recognize_task_running = false;
+            Serial.println("[ASR] Failed to create recognition task.");
+            if (_result_cb) _result_cb("");
+        }
     }
 }
 
+static void tts_task(void* arg) {
+    char* prompt = static_cast<char*>(arg);
+    bool played_audio = false;
+    size_t streamed_pcm_len = 0;
 
+    if (!prompt || !*prompt || !wifi_manager_is_connected() || audio_player_is_muted()) {
+        Serial.println("[TTS] Skipped: no text, network unavailable, or speaker muted.");
+        goto done;
+    }
 
+    sync_time_if_needed();
+    {
+        const char* host = "tts-api.xfyun.cn";
+        const char* path = "/v2/tts";
+        String ws_path = make_websocket_path(host, path, rfc1123_date());
+        WiFiClientSecure client;
+        client.setCACert(XFYUN_ROOT_CA);
+        client.setTimeout(8000);
 
+        Serial.printf("[TTS] Synthesizing: %s\n", prompt);
+        if (!connect_xfyun(client, host, 443, "TTS") ||
+            !websocket_handshake(client, host, ws_path)) {
+            Serial.println("[TTS] Connection or WebSocket handshake failed.");
+            client.stop();
+            goto done;
+        }
 
+        JsonDocument request;
+        request["common"]["app_id"] = ASR_APPID;
+        request["business"]["aue"] = "raw";
+        request["business"]["auf"] = "audio/L16;rate=16000";
+        request["business"]["vcn"] = "xiaoyan";
+        request["business"]["speed"] = 50;
+        request["business"]["volume"] = 80;
+        request["business"]["pitch"] = 50;
+        request["business"]["tte"] = "UTF8";
+        request["data"]["status"] = 2;
+        request["data"]["text"] = base64_encode_buf(
+            reinterpret_cast<const uint8_t*>(prompt), strlen(prompt));
 
+        String request_text;
+        serializeJson(request, request_text);
+        if (!websocket_send_text(client, request_text)) {
+            Serial.println("[TTS] Failed to send synthesis request.");
+            client.stop();
+            goto done;
+        }
 
+        bool finished = false;
+        uint32_t started = millis();
+        while (client.connected() && !finished && millis() - started < 20000) {
+            String response_text;
+            if (!websocket_read_text(client, response_text, 2000) || response_text.isEmpty()) continue;
+
+            JsonDocument response;
+            DeserializationError json_error = deserializeJson(response, response_text);
+            if (json_error) {
+                Serial.printf("[TTS] JSON parse failed: %s\n", json_error.c_str());
+                break;
+            }
+            int code = response["code"] | -1;
+            if (code != 0) {
+                Serial.printf("[TTS] Service error code=%d message=%s\n", code,
+                              response["message"] | "unknown");
+                break;
+            }
+
+            const char* encoded_audio = response["data"]["audio"] | "";
+            size_t encoded_len = strlen(encoded_audio);
+            if (encoded_len > 0) {
+                size_t capacity = encoded_len * 3 / 4 + 4;
+                uint8_t* chunk_pcm = static_cast<uint8_t*>(heap_caps_malloc(
+                    capacity, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+                if (!chunk_pcm) chunk_pcm = static_cast<uint8_t*>(malloc(capacity));
+                if (!chunk_pcm) {
+                    Serial.println("[TTS] PCM allocation failed.");
+                    break;
+                }
+                size_t decoded_len = 0;
+                int decode_result = mbedtls_base64_decode(
+                    chunk_pcm, capacity, &decoded_len,
+                    reinterpret_cast<const uint8_t*>(encoded_audio), encoded_len);
+                if (decode_result == 0 && decoded_len >= sizeof(int16_t)) {
+                    // 讯飞返回首个音频分片后立即播放，不再等待整段语音全部
+                    // 下载完成。这样首字延迟主要只剩 DNS/TLS/云端合成时间。
+                    size_t frames = audio_player_write_pcm_mono(
+                        reinterpret_cast<const int16_t*>(chunk_pcm),
+                        decoded_len / sizeof(int16_t));
+                    if (frames > 0) played_audio = true;
+                    streamed_pcm_len += frames * sizeof(int16_t);
+                    if (frames != decoded_len / sizeof(int16_t)) {
+                        Serial.printf("[TTS] Stream playback incomplete: %u/%u frames.\n",
+                                      (unsigned)frames,
+                                      (unsigned)(decoded_len / sizeof(int16_t)));
+                    }
+                } else {
+                    Serial.printf("[TTS] Base64 decode failed: %d\n", decode_result);
+                }
+                free(chunk_pcm);
+            }
+            finished = (response["data"]["status"] | 0) == 2;
+        }
+        client.stop();
+        if (finished && streamed_pcm_len > 0) {
+            Serial.printf("[TTS] Streaming playback complete: %u bytes.\n",
+                          (unsigned)streamed_pcm_len);
+        } else if (!finished) {
+            Serial.printf("[TTS] Stream ended before final status; played %u bytes.\n",
+                          (unsigned)streamed_pcm_len);
+        }
+    }
+
+done:
+    if (!played_audio && prompt && *prompt && !audio_player_is_muted()) {
+        // Audible diagnostic fallback when the TTS entitlement/network is absent.
+        audio_player_play_prompt(prompt);
+    }
+    free(prompt);
+    char* pending = nullptr;
+    portENTER_CRITICAL(&_tts_state_lock);
+    _tts_task_running = false;
+    pending = _tts_pending_prompt;
+    _tts_pending_prompt = nullptr;
+    portEXIT_CRITICAL(&_tts_state_lock);
+    if (pending) {
+        // voice_tts_speak makes its own task-owned copy.
+        voice_tts_speak(pending);
+        free(pending);
+    }
+    vTaskDelete(nullptr);
+}
+
+void voice_tts_speak(const char* text) {
+    if (!text || !*text || audio_player_is_muted()) return;
+    char* copy = strdup(text);
+    if (!copy) return;
+    portENTER_CRITICAL(&_tts_state_lock);
+    if (_tts_task_running) {
+        // Keep the newest navigation prompt. This guarantees that a new card
+        // is not silently ignored while the preceding user's TTS is finishing.
+        char* old_pending = _tts_pending_prompt;
+        _tts_pending_prompt = copy;
+        portEXIT_CRITICAL(&_tts_state_lock);
+        free(old_pending);
+        Serial.println("[TTS] Busy; latest navigation prompt queued.");
+        return;
+    }
+    _tts_task_running = true;
+    portEXIT_CRITICAL(&_tts_state_lock);
+    BaseType_t created = xTaskCreate(tts_task, "tts_net", 20480, copy, 3, nullptr);
+    if (created != pdPASS) {
+        portENTER_CRITICAL(&_tts_state_lock);
+        _tts_task_running = false;
+        portEXIT_CRITICAL(&_tts_state_lock);
+        free(copy);
+        Serial.println("[TTS] Failed to create synthesis task.");
+    }
+}
+
+bool voice_tts_is_busy() {
+    bool busy;
+    portENTER_CRITICAL(&_tts_state_lock);
+    busy = _tts_task_running || _tts_pending_prompt != nullptr;
+    portEXIT_CRITICAL(&_tts_state_lock);
+    return busy;
+}

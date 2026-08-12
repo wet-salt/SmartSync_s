@@ -3,22 +3,22 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <Preferences.h>
+#include "config/smartsync_secrets.h"
 
-// Only this 2.4 GHz phone hotspot is used by this firmware build.
-#define WIFI_STA_SSID     "shazilian"
-#define WIFI_STA_PASSWORD "fqaq2224"
+#define WIFI_CONFIG_AP_SSID     "SmartGuide_Config"
+#define WIFI_CONFIG_AP_PASSWORD "12345678"
 
 #define WIFI_CONNECT_TIMEOUT_MS       15000
 #define WIFI_RECONNECT_INTERVAL_MS    10000
 
-// Connect once at startup. Failure is non-fatal; wifi_manager_loop() keeps retrying.
+// Starts STA when credentials exist; otherwise starts the configuration AP.
 bool wifi_manager_begin();
 
-// Maintain the STA link and retry without deleting the fixed credentials.
+// Maintain STA reconnects and service the configuration HTTP portal.
 void wifi_manager_loop();
 
 bool wifi_manager_is_connected();
 String wifi_manager_local_ip();
 
-// Kept for API compatibility. Fixed credentials are never removed in this build.
+// Clear saved credentials and return to configuration AP mode.
 void wifi_manager_clear_credentials();

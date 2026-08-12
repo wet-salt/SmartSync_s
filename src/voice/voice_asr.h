@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include <Arduino.h>
+#include "config/smartsync_secrets.h"
 
 // ============================================================
 //  【用户配置区】在此填写语音识别服务商的 AppID/Key
@@ -8,9 +9,9 @@
 //  注册地址：https://www.xfyun.cn/
 //  申请"语音听写（流式版）"服务后可在控制台获得以下三个参数
 // ============================================================
-#define ASR_APPID    "b13b1cbb"      // 替换为你的 AppID
-#define ASR_API_KEY  "3ad42df0af38b127755a1ad0a7c7042c"    // 替换为你的 API Key
-#define ASR_API_SEC  "MDkzNzVlY2Y4YTg0ZTBjYmU2ZDIwM2M5" // 替换为你的 API Secret
+#define ASR_APPID    SMARTSYNC_ASR_APPID
+#define ASR_API_KEY  SMARTSYNC_ASR_API_KEY
+#define ASR_API_SEC  SMARTSYNC_ASR_API_SECRET
 
 // 若你使用【百度 AI】短语音识别（REST API），请切换以下宏并填写参数
 // #define ASR_PROVIDER_BAIDU
@@ -18,10 +19,8 @@
 // #define BAIDU_API_KEY   "xxx"
 // #define BAIDU_SECRET    "xxx"
 
-// PDM/I2S 麦克风引脚（ESP32-P4 Function EV Board 板载麦克风）
-// 若你的板子引脚不同，在此修改
-#define ASR_MIC_CLK   38   // PDM 时钟引脚（PDMCLK）
-#define ASR_MIC_DATA  39   // PDM 数据引脚（PDMDATA）
+// 板载模拟麦克风接 ES8311 MIC1P/MIC1N，采样数据经 ASDOUT(GPIO11)
+// 输出；与扬声器共享 GPIO10/12/13 标准 I2S 时钟。
 
 // 录音采样率（讯飞要求 16000Hz）
 #define ASR_SAMPLE_RATE 16000
@@ -31,7 +30,7 @@
 #define ASR_BUF_SIZE (ASR_SAMPLE_RATE * (ASR_MAX_DURATION_MS / 1000) * 2)
 
 /**
- * @brief 初始化 PDM/I2S 麦克风驱动
+ * @brief 初始化 ES8311 模拟麦克风输入
  * @return true 初始化成功
  */
 bool asr_init();
@@ -66,3 +65,9 @@ void asr_set_result_callback(asr_result_cb_t callback);
  * @brief 必须在 loop() 中周期调用，驱动内部状态机
  */
 void asr_loop();
+
+// 使用与 ASR 相同的讯飞应用凭据进行在线语音合成；函数非阻塞，
+// PCM 返回后通过 ES8311 自动播放。
+void voice_tts_speak(const char* text);
+
+bool voice_tts_is_busy();

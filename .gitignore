@@ -1,1 +1,3 @@
 .pio/
+tmp/
+src/config/smartsync_secrets.h

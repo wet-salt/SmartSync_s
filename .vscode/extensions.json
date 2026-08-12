@@ -1,6 +1,7 @@
 {
     "recommendations": [
         "Jason2866.esp-decoder",
+        "openai.chatgpt",
         "pioarduino.pioarduino-ide",
         "platformio.platformio-ide"
     ],
